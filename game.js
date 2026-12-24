@@ -1107,6 +1107,9 @@
       // Connected heavy industrial barge mooring ring
       const bargeRing = this.barge.getMooringRing();
 
+      // Destination docking berth target zone in the upper vacuum bay
+      this.drawDockingTarget(ctx, width, height, this.windProgress, flicker);
+
       // Overhead tension chains (pull taut as windProgress increases)
       this.drawCatenaryChain(ctx, cx - radius * 0.72, cy - radius * 0.35, cx - radius * 1.35, upperAnchorY, this.chainOffset, 18 * slack);
       this.drawCatenaryChain(ctx, cx + radius * 0.72, cy - radius * 0.35, cx + radius * 1.35, upperAnchorY, -this.chainOffset, 18 * slack);
@@ -1399,6 +1402,62 @@
         ctx.stroke();
         ctx.restore();
       }
+      ctx.restore();
+    }
+
+    drawDockingTarget(ctx, width, height, windProgress, flicker) {
+      const dockX = width * 0.70;
+      const dockY = height * 0.19;
+      const dockW = Math.max(128, width * 0.145) + 18;
+      const dockH = 54;
+      const isLocked = this.steps >= this.maxSteps;
+      const color = isLocked ? "92, 225, 230" : "245, 166, 66";
+      const pct = Math.round(windProgress * 100);
+
+      ctx.save();
+
+      // Faint alignment guide line from barge center toward target berth
+      if (!isLocked) {
+        ctx.strokeStyle = `rgba(${color}, 0.28)`;
+        ctx.lineWidth = 1.5;
+        ctx.setLineDash([6, 6]);
+        ctx.beginPath();
+        ctx.moveTo(this.barge.x, this.barge.y + 20);
+        ctx.lineTo(dockX, dockY + 20);
+        ctx.stroke();
+        ctx.setLineDash([]);
+      }
+
+      // Target berth bracket outline
+      ctx.strokeStyle = `rgba(${color}, ${(0.42 + 0.35 * flicker * (isLocked ? 1 : 0.6)).toFixed(3)})`;
+      ctx.fillStyle = `rgba(${color}, ${isLocked ? "0.14" : "0.05"})`;
+      ctx.lineWidth = 1.8;
+      ctx.setLineDash(isLocked ? [] : [8, 5]);
+      ctx.beginPath();
+      ctx.roundRect(dockX - dockW * 0.5, dockY - 8, dockW, dockH, 6);
+      ctx.fill();
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      // Target corner beacon lights
+      ctx.fillStyle = `rgba(${color}, 0.95)`;
+      for (const sx of [-1, 1]) {
+        ctx.beginPath();
+        ctx.arc(dockX + sx * (dockW * 0.5 - 6), dockY - 2, 3.2, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      // Compact label above berth showing docking progress
+      ctx.font = 'bold 10px "Courier New", Courier, monospace';
+      ctx.textAlign = "center";
+      ctx.textBaseline = "bottom";
+      ctx.fillStyle = isLocked ? "#7ef2f6" : "#fff1d0";
+      ctx.fillText(
+        isLocked ? "DOCKED  ·  TARGET REACHED" : `DOCKING TARGET  ·  ${pct}%`,
+        dockX,
+        dockY - 12
+      );
+
       ctx.restore();
     }
 
