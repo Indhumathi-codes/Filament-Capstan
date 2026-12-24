@@ -2474,6 +2474,116 @@
   }
 
   /**
+   * Three colour-coded laboratory energy barriers (red, amber, cyan)
+   * with a repeating phase cycle: ACTIVE -> WARNING -> OPEN.
+   */
+  class BarrierSystem {
+    constructor(viewport) {
+      this.viewport = viewport;
+      this.elapsed = 0;
+      this.cycleDuration = 6.0; // seconds per full phase loop
+      this.barriers = [
+        { id: "red", xRatio: 0.34, color: "255, 76, 76", hex: "#ff5c5c", phaseOffset: 0.0, state: "ACTIVE" },
+        { id: "amber", xRatio: 0.66, color: "245, 166, 66", hex: "#f5a642", phaseOffset: 2.0, state: "ACTIVE" },
+        { id: "cyan", xRatio: 0.86, color: "92, 225, 230", hex: "#5ce1e6", phaseOffset: 4.0, state: "ACTIVE" },
+      ];
+    }
+
+    update(dt) {
+      this.elapsed += dt;
+      for (const b of this.barriers) {
+        const t = (this.elapsed + b.phaseOffset) % this.cycleDuration;
+        if (t < 2.6) {
+          b.state = "ACTIVE";
+        } else if (t < 3.6) {
+          b.state = "WARNING";
+        } else {
+          b.state = "OPEN";
+        }
+      }
+    }
+
+    render(ctx) {
+      const width = this.viewport.width;
+      const height = this.viewport.height;
+      if (width <= 0 || height <= 0) return;
+
+      const floorY = height * CONFIG.FLOOR_Y_RATIO;
+      const topY = floorY - Math.max(96, height * 0.16);
+
+      for (const b of this.barriers) {
+        const x = width * b.xRatio;
+        const flicker = 0.85 + 0.15 * Math.sin(this.elapsed * 9 + b.phaseOffset);
+
+        ctx.save();
+
+        // Floor and ceiling brass emitter pylons
+        ctx.fillStyle = "#181c24";
+        ctx.strokeStyle = b.state === "OPEN" ? "rgba(184, 137, 67, 0.35)" : b.hex;
+        ctx.lineWidth = 1.4;
+        ctx.fillRect(x - 10, floorY - 8, 20, 8);
+        ctx.strokeRect(x - 10, floorY - 8, 20, 8);
+        ctx.fillRect(x - 8, topY - 8, 16, 8);
+        ctx.strokeRect(x - 8, topY - 8, 16, 8);
+
+        if (b.state === "ACTIVE") {
+          // Solid glowing energy barrier beam
+          const glow = ctx.createLinearGradient(x - 18, 0, x + 18, 0);
+          glow.addColorStop(0, `rgba(${b.color}, 0)`);
+          glow.addColorStop(0.5, `rgba(${b.color}, ${(0.42 * flicker).toFixed(3)})`);
+          glow.addColorStop(1, `rgba(${b.color}, 0)`);
+          ctx.fillStyle = glow;
+          ctx.fillRect(x - 18, topY, 36, floorY - 8 - topY);
+
+          ctx.strokeStyle = b.hex;
+          ctx.shadowColor = b.hex;
+          ctx.shadowBlur = 14 * flicker;
+          ctx.lineWidth = 3.2;
+          ctx.beginPath();
+          ctx.moveTo(x, topY);
+          ctx.lineTo(x, floorY - 8);
+          ctx.stroke();
+
+          ctx.strokeStyle = "#fff8ee";
+          ctx.lineWidth = 1.1;
+          ctx.stroke();
+        } else if (b.state === "WARNING") {
+          // Rapidly pulsing dashed warning beam
+          const blink = Math.sin(this.elapsed * 22) > 0;
+          ctx.strokeStyle = `rgba(${b.color}, ${blink ? "0.9" : "0.25"})`;
+          ctx.lineWidth = 2.6;
+          ctx.setLineDash([8, 6]);
+          ctx.beginPath();
+          ctx.moveTo(x, topY);
+          ctx.lineTo(x, floorY - 8);
+          ctx.stroke();
+          ctx.setLineDash([]);
+        } else {
+          // Open safe state: very faint dotted guide line
+          ctx.strokeStyle = `rgba(${b.color}, 0.16)`;
+          ctx.lineWidth = 1.2;
+          ctx.setLineDash([4, 10]);
+          ctx.beginPath();
+          ctx.moveTo(x, topY);
+          ctx.lineTo(x, floorY - 8);
+          ctx.stroke();
+          ctx.setLineDash([]);
+        }
+
+        // Small state indicator label above emitter
+        ctx.shadowBlur = 0;
+        ctx.font = 'bold 9px "Courier New", Courier, monospace';
+        ctx.textAlign = "center";
+        ctx.textBaseline = "bottom";
+        ctx.fillStyle = b.state === "OPEN" ? `rgba(${b.color}, 0.45)` : b.hex;
+        ctx.fillText(b.state, x, topY - 12);
+
+        ctx.restore();
+      }
+    }
+  }
+
+  /**
    * Main engine managing the animation loop and subsystems.
    */
   class Game {
@@ -2483,6 +2593,7 @@
       this.currents = new CurrentSystem(this.viewport);
       this.capstan = new CapstanMechanism(this.viewport);
       this.platformManager = new PlatformManager(this.viewport);
+      this.barriers = new BarrierSystem(this.viewport);
       this.hud = new LabHUD();
       this.input = new InputManager();
       this.player = new Player(this.viewport);
@@ -2612,6 +2723,7 @@
       this.renderer.update(dt);
       this.currents.update(dt, this.level);
       this.platformManager.update(dt);
+      this.barriers.update(dt);
       if (this.started && !this.levelCompleted) {
         this.player.update(dt, this.input, this.platformManager.getRects());
         this.capstan.update(dt, this.player, this.input, this.currents.getForce());
@@ -2643,6 +2755,7 @@
         this.viewport.height,
         this.elapsed
       );
+      this.barriers.render(ctx);
       this.player.render(ctx);
       ctx.restore();
 
