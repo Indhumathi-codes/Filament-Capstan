@@ -667,6 +667,150 @@
   }
 
   /**
+   * Simulates shifting vacuum-chamber currents that visually stream across
+   * the laboratory and physically push the suspended industrial barge.
+   */
+  class CurrentSystem {
+    constructor(viewport) {
+      this.viewport = viewport;
+      this.elapsed = 0;
+      this.strength = 0; // -1 (left/assist) to +1 (right/resist)
+      this.targetStrength = 0;
+      this.changeTimer = 4.0;
+      this.stateLabel = "CALM";
+
+      this.streaks = Array.from({ length: 26 }, (_, i) => ({
+        x: (i * 0.37) % 1,
+        y: 0.14 + ((i * 0.29) % 0.62),
+        len: 42 + (i % 5) * 18,
+        speed: 0.7 + (i % 4) * 0.22,
+        alpha: 0.08 + (i % 3) * 0.06,
+      }));
+    }
+
+    update(dt) {
+      this.elapsed += dt;
+      this.changeTimer -= dt;
+      if (this.changeTimer <= 0) {
+        // Cycle deterministically through calm, headwind (resist), and tailwind (assist)
+        const cycle = Math.floor(this.elapsed / 6) % 4;
+        if (cycle === 0) {
+          this.targetStrength = 0.0;
+          this.stateLabel = "CALM";
+          this.changeTimer = 4.5;
+        } else if (cycle === 1 || cycle === 3) {
+          this.targetStrength = 0.85;
+          this.stateLabel = "HEADWIND ►";
+          this.changeTimer = 5.5;
+        } else {
+          this.targetStrength = -0.6;
+          this.stateLabel = "◄ TAILWIND";
+          this.changeTimer = 4.5;
+        }
+      }
+
+      // Smoothly ramp current strength
+      this.strength += (this.targetStrength - this.strength) * Math.min(1, dt * 1.4);
+
+      // Advance visual streamlines
+      const flowSpeed = this.strength * 0.52;
+      for (const s of this.streaks) {
+        s.x += flowSpeed * s.speed * dt;
+        if (s.x > 1.15) s.x = -0.15;
+        if (s.x < -0.15) s.x = 1.15;
+      }
+    }
+
+    getForce() {
+      return this.strength * 88; // Horizontal acceleration applied to barge
+    }
+
+    render(ctx, width, height) {
+      const absStr = Math.abs(this.strength);
+
+      // 1. Streaming airflow lines across the laboratory chamber
+      if (absStr > 0.04) {
+        const isResist = this.strength > 0;
+        const rgb = isResist ? "245, 146, 56" : "92, 225, 230";
+
+        ctx.save();
+        ctx.lineCap = "round";
+        for (const s of this.streaks) {
+          const px = s.x * width;
+          const py = s.y * height + Math.sin(this.elapsed * 2 + s.y * 12) * 3;
+          const lineLen = s.len * (0.45 + absStr * 1.25);
+          const alpha = s.alpha * absStr * 1.65;
+
+          const grad = ctx.createLinearGradient(px, py, px + lineLen * Math.sign(this.strength), py);
+          grad.addColorStop(0, `rgba(${rgb}, 0)`);
+          grad.addColorStop(0.5, `rgba(${rgb}, ${alpha.toFixed(3)})`);
+          grad.addColorStop(1, `rgba(${rgb}, 0)`);
+
+          ctx.strokeStyle = grad;
+          ctx.lineWidth = 1.6;
+          ctx.beginPath();
+          ctx.moveTo(px, py);
+          ctx.lineTo(px + lineLen * Math.sign(this.strength), py);
+          ctx.stroke();
+        }
+        ctx.restore();
+      }
+
+      // 2. Compact top-right diegetic vacuum current indicator gauge
+      const boxW = 158;
+      const boxH = 44;
+      const bx = width - boxW - 20;
+      const by = 16;
+
+      ctx.save();
+      ctx.fillStyle = "rgba(10, 12, 16, 0.78)";
+      ctx.strokeStyle = absStr > 0.25
+        ? (this.strength > 0 ? "rgba(245, 146, 56, 0.65)" : "rgba(92, 225, 230, 0.65)")
+        : "rgba(184, 137, 67, 0.3)";
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.roundRect(bx, by, boxW, boxH, 5);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.font = 'bold 10px "Courier New", Courier, monospace';
+      ctx.fillStyle = "rgba(226, 212, 186, 0.85)";
+      ctx.textAlign = "left";
+      ctx.textBaseline = "top";
+      ctx.fillText("CURRENT", bx + 10, by + 7);
+
+      ctx.textAlign = "right";
+      ctx.fillStyle = absStr < 0.15
+        ? "rgba(226, 212, 186, 0.65)"
+        : (this.strength > 0 ? "#f5a642" : "#7ef2f6");
+      ctx.fillText(this.stateLabel, bx + boxW - 10, by + 7);
+
+      // Center-zero bidirectional bar meter
+      const barX = bx + 10;
+      const barY = by + 26;
+      const barW = boxW - 20;
+      const barH = 8;
+      const midX = barX + barW * 0.5;
+
+      ctx.fillStyle = "rgba(255, 255, 255, 0.08)";
+      ctx.fillRect(barX, barY, barW, barH);
+
+      const fillW = (this.strength * barW) * 0.5;
+      ctx.fillStyle = this.strength >= 0 ? "#f5a642" : "#5ce1e6";
+      if (fillW >= 0) {
+        ctx.fillRect(midX, barY, fillW, barH);
+      } else {
+        ctx.fillRect(midX + fillW, barY, -fillW, barH);
+      }
+
+      ctx.fillStyle = "rgba(255, 255, 255, 0.45)";
+      ctx.fillRect(midX - 0.5, barY - 2, 1, barH + 4);
+
+      ctx.restore();
+    }
+  }
+
+  /**
    * Heavy industrial suspended barge pulled by the capstan's anchor chain
    * with inertia, drag resistance, subtle pitch tilt, and exhaust puffs.
    */
@@ -698,7 +842,7 @@
       };
     }
 
-    update(dt, windProgress) {
+    update(dt, windProgress, currentForce = 0) {
       this.elapsed += dt;
       const width = this.viewport.width;
       const height = this.viewport.height;
@@ -717,10 +861,10 @@
         this.initialized = true;
       }
 
-      // Heavy mass spring-damper for realistic pulling resistance & inertia
+      // Heavy mass spring-damper + shifting vacuum current force
       const pullStiffness = 2.6 + windProgress * 1.8;
       const damping = 0.08;
-      const ax = (targetX - this.x) * pullStiffness;
+      const ax = (targetX - this.x) * pullStiffness + currentForce * (0.55 + slack * 0.65);
       const ay = (targetY - this.y) * pullStiffness;
 
       this.vx += ax * dt;
@@ -955,7 +1099,7 @@
       };
     }
 
-    update(dt, player, input) {
+    update(dt, player, input, currentForce = 0) {
       this.elapsed += dt;
       this.inRange = this.isPlayerInRange(player);
 
@@ -987,7 +1131,7 @@
       this.windProgress += (targetProgress - this.windProgress) * Math.min(1, dt * 8);
 
       // Update heavy industrial barge physics
-      this.barge.update(dt, this.windProgress);
+      this.barge.update(dt, this.windProgress, currentForce);
 
       // Decay mechanical feedback timers
       this.pawlKick = Math.max(0, this.pawlKick - dt * 5.2);
@@ -2115,6 +2259,7 @@
     constructor(canvas) {
       this.viewport = new Viewport(canvas);
       this.renderer = new LabRenderer();
+      this.currents = new CurrentSystem(this.viewport);
       this.capstan = new CapstanMechanism(this.viewport);
       this.platformManager = new PlatformManager(this.viewport);
       this.input = new InputManager();
@@ -2150,9 +2295,10 @@
     update(dt) {
       this.elapsed += dt;
       this.renderer.update(dt);
+      this.currents.update(dt);
       this.platformManager.update(dt);
       this.player.update(dt, this.input, this.platformManager.getRects());
-      this.capstan.update(dt, this.player, this.input);
+      this.capstan.update(dt, this.player, this.input, this.currents.getForce());
     }
 
     render() {
@@ -2166,6 +2312,7 @@
         this.viewport.height,
         this.elapsed
       );
+      this.currents.render(ctx, this.viewport.width, this.viewport.height);
       this.capstan.render(ctx);
       this.platformManager.render(
         ctx,
