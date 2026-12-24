@@ -690,24 +690,11 @@
 
     update(dt) {
       this.elapsed += dt;
-      this.changeTimer -= dt;
-      if (this.changeTimer <= 0) {
-        // Cycle deterministically through calm, headwind (resist), and tailwind (assist)
-        const cycle = Math.floor(this.elapsed / 6) % 4;
-        if (cycle === 0) {
-          this.targetStrength = 0.0;
-          this.stateLabel = "CALM";
-          this.changeTimer = 4.5;
-        } else if (cycle === 1 || cycle === 3) {
-          this.targetStrength = 0.85;
-          this.stateLabel = "HEADWIND ►";
-          this.changeTimer = 5.5;
-        } else {
-          this.targetStrength = -0.6;
-          this.stateLabel = "◄ TAILWIND";
-          this.changeTimer = 4.5;
-        }
-      }
+      // Level 1 (Starter Stage): keep currents calm and beginner-friendly
+      this.targetStrength = Math.sin(this.elapsed * 0.45) * 0.14;
+      this.stateLabel = Math.abs(this.strength) < 0.08
+        ? "CALM"
+        : (this.strength > 0 ? "LIGHT ►" : "◄ LIGHT");
 
       // Smoothly ramp current strength
       this.strength += (this.targetStrength - this.strength) * Math.min(1, dt * 1.4);
@@ -1802,7 +1789,7 @@
 
     syncToViewport() {
       if (!this.initialized && this.viewport.width > 0) {
-        this.px = this.viewport.width * 0.5;
+        this.px = this.viewport.width * 0.22;
         this.py = this.viewport.height * CONFIG.FLOOR_Y_RATIO;
         this.grounded = true;
         this.initialized = true;
@@ -2206,7 +2193,7 @@
    */
   class LabHUD {
     render(ctx, width, height, state) {
-      const { player, capstan, currents, elapsed } = state;
+      const { player, capstan, currents, elapsed, levelComplete } = state;
       const pad = 16;
       const panelH = 52;
       const panelY = 44; // Sit cleanly below the subtle top-left nameplate
@@ -2329,6 +2316,53 @@
       ctx.fillStyle = "rgba(255, 255, 255, 0.45)";
       ctx.fillRect(midX - 0.5, cBarY - 2, 1, cBarH + 4);
 
+      // --- Guided Level 1 Objective Strip ---
+      let guideText = "";
+      let guideColor = "#f5a642";
+      if (levelComplete) {
+        guideText = "LEVEL 1 COMPLETE  ·  BARGE SAFELY DOCKED   —   PRESS [R] TO REPLAY";
+        guideColor = "#7ef2f6";
+      } else if (capstan.steps === 0 && !capstan.inRange) {
+        guideText = "STEP 1 / 2  ·  USE [A / D] TO WALK TO THE GLOWING CAPSTAN";
+      } else if (capstan.steps < capstan.maxSteps) {
+        guideText = `STEP 2 / 2  ·  PRESS [E] TO WIND THE CAPSTAN (${capstan.steps}/${capstan.maxSteps})`;
+        guideColor = "#7ef2f6";
+      }
+      if (guideText) {
+        ctx.font = `bold 11px ${mono}`;
+        const tw = ctx.measureText(guideText).width;
+        const gx = width * 0.5;
+        const gy = panelY + panelH + 22;
+        ctx.fillStyle = "rgba(8, 10, 14, 0.78)";
+        ctx.strokeStyle = guideColor;
+        ctx.lineWidth = 1.1;
+        ctx.beginPath();
+        ctx.roundRect(gx - tw * 0.5 - 16, gy - 13, tw + 32, 26, 13);
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.fillStyle = "#fff1d0";
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText(guideText, gx, gy + 0.5);
+      }
+
+      // --- Subtle Floor Guide Marker pointing toward capstan before first turn ---
+      if (!levelComplete && capstan.steps === 0 && !capstan.inRange) {
+        const capX = width * 0.5;
+        const floorY = height * CONFIG.FLOOR_Y_RATIO;
+        const pulse = 0.5 + 0.5 * Math.sin(elapsed * 5);
+        const dir = player.px < capX ? 1 : -1;
+        const arrowX = capX - dir * 56 + dir * Math.sin(elapsed * 5) * 6;
+        ctx.fillStyle = `rgba(245, 166, 66, ${(0.45 + 0.45 * pulse).toFixed(3)})`;
+        ctx.beginPath();
+        ctx.moveTo(arrowX + dir * 10, floorY - 26);
+        ctx.lineTo(arrowX - dir * 6, floorY - 35);
+        ctx.lineTo(arrowX - dir * 6, floorY - 17);
+        ctx.closePath();
+        ctx.fill();
+      }
+
       // --- Subtle Bottom Controls Strip ---
       const hint = "A / D  MOVE   ·   SPACE / W  JUMP   ·   E  WIND CAPSTAN   ·   Q  RELEASE";
       ctx.font = `10px ${mono}`;
@@ -2398,12 +2432,30 @@
       window.addEventListener("keydown", (e) => {
         if (!this.started && e.code === "Enter") {
           this.beginGameplay();
+        } else if (this.started && e.code === "KeyR") {
+          this.resetLevel();
         }
       });
 
       this.running = true;
       this.lastTimestamp = performance.now();
       this.rafId = requestAnimationFrame(this.loop);
+    }
+
+    resetLevel() {
+      this.capstan.steps = 0;
+      this.capstan.targetAngle = 0;
+      this.capstan.angle = 0;
+      this.capstan.angularVel = 0;
+      this.capstan.windProgress = 0;
+      this.capstan.chainOffset = 0;
+      this.capstan.sparks = [];
+      this.player.px = this.viewport.width * 0.25;
+      this.player.py = this.viewport.height * CONFIG.FLOOR_Y_RATIO;
+      this.player.vx = 0;
+      this.player.vy = 0;
+      this.player.facing = 1;
+      this.elapsed = 0;
     }
 
     stop() {
@@ -2460,6 +2512,7 @@
           capstan: this.capstan,
           currents: this.currents,
           elapsed: this.elapsed,
+          levelComplete: this.capstan.steps >= this.capstan.maxSteps,
         });
       }
     }
