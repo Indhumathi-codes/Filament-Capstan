@@ -13,14 +13,41 @@
     DUST_COUNT: 52,
     FLOOR_Y_RATIO: 0.84,
     PLATFORM_DEFS: Object.freeze([
-      // Main lower laboratory floor deck
-      Object.freeze({ x: 0, y: 0.84, w: 1, h: 28, rails: true, main: true }),
-      // Left elevated catwalk
-      Object.freeze({ x: 0.04, y: 0.56, w: 0.22, h: 16, rails: true, main: false }),
-      // Right elevated catwalk
-      Object.freeze({ x: 0.74, y: 0.56, w: 0.22, h: 16, rails: true, main: false }),
-      // Center floating bridge platform
-      Object.freeze({ x: 0.36, y: 0.42, w: 0.28, h: 15, rails: false, main: false }),
+      // Fixed main laboratory floor deck
+      Object.freeze({ id: "floor", type: "fixed", x: 0, y: 0.84, w: 1, h: 28, rails: false, main: true }),
+      // Fixed lower metallic step platforms
+      Object.freeze({ id: "step-left", type: "fixed", x: 0.08, y: 0.71, w: 0.14, h: 18, rails: false, main: false }),
+      Object.freeze({ id: "step-right", type: "fixed", x: 0.78, y: 0.71, w: 0.14, h: 18, rails: false, main: false }),
+      // Elevated catwalks with brass handrails
+      Object.freeze({ id: "catwalk-left", type: "elevated", x: 0.04, y: 0.56, w: 0.21, h: 15, rails: true, main: false }),
+      Object.freeze({ id: "catwalk-right", type: "elevated", x: 0.75, y: 0.56, w: 0.21, h: 15, rails: true, main: false }),
+      Object.freeze({ id: "catwalk-top", type: "elevated", x: 0.38, y: 0.39, w: 0.24, h: 15, rails: true, main: false }),
+      // Moving horizontal bridge platform
+      Object.freeze({
+        id: "mover-horiz",
+        type: "moving",
+        x: 0.35,
+        y: 0.64,
+        w: 0.13,
+        h: 16,
+        axis: "x",
+        range: 0.11,
+        speed: 1.05,
+        phase: 0,
+      }),
+      // Moving vertical lift platform
+      Object.freeze({
+        id: "mover-vert",
+        type: "moving",
+        x: 0.52,
+        y: 0.51,
+        w: 0.12,
+        h: 16,
+        axis: "y",
+        range: 0.11,
+        speed: 0.95,
+        phase: 1.4,
+      }),
     ]),
     PLAYER: Object.freeze({
       WIDTH: 30,
@@ -206,9 +233,6 @@
 
       // Volumetric tungsten lamp fixtures and light cones
       this.drawTungstenLamps(ctx, width, height, elapsed);
-
-      // Multi-tiered metallic industrial platforms
-      this.drawPlatforms(ctx, width, height, elapsed);
 
       // Floating illuminated dust motes
       this.dust.render(ctx, width, height, elapsed);
@@ -643,16 +667,199 @@
   }
 
   /**
-   * Computes solid platform rectangles matching the rendered geometry.
+   * Manages fixed, elevated, and moving platforms with smooth oscillation
+   * and frame-to-frame deltas so the player rides moving platforms cleanly.
    */
-  function getPlatformRects(width, height) {
-    return CONFIG.PLATFORM_DEFS.map((p) => ({
-      x: p.x * width,
-      y: p.y * height,
-      w: p.w * width,
-      h: p.h,
-      main: p.main,
-    }));
+  class PlatformManager {
+    constructor(viewport) {
+      this.viewport = viewport;
+      this.elapsed = 0;
+      this.platforms = CONFIG.PLATFORM_DEFS.map((def) => ({
+        ...def,
+        x: 0,
+        y: 0,
+        w: 0,
+        h: def.h,
+        dx: 0,
+        dy: 0,
+        baseX: 0,
+        baseY: 0,
+        initialized: false,
+      }));
+    }
+
+    update(dt) {
+      this.elapsed += dt;
+      const width = this.viewport.width;
+      const height = this.viewport.height;
+      if (width <= 0 || height <= 0) return;
+
+      for (const p of this.platforms) {
+        const targetW = p.w * width;
+        // Restore normalized width if overwritten on first pass
+        const normW = CONFIG.PLATFORM_DEFS.find((d) => d.id === p.id).w;
+        const normX = CONFIG.PLATFORM_DEFS.find((d) => d.id === p.id).x;
+        const normY = CONFIG.PLATFORM_DEFS.find((d) => d.id === p.id).y;
+
+        p.w = normW * width;
+        p.baseX = normX * width;
+        p.baseY = normY * height;
+
+        let newX = p.baseX;
+        let newY = p.baseY;
+
+        if (p.type === "moving") {
+          const offset = Math.sin(this.elapsed * p.speed + p.phase) * p.range;
+          if (p.axis === "x") {
+            newX = (normX + offset) * width;
+          } else {
+            newY = (normY + offset) * height;
+          }
+        }
+
+        if (p.initialized) {
+          p.dx = newX - p.x;
+          p.dy = newY - p.y;
+        } else {
+          p.dx = 0;
+          p.dy = 0;
+          p.initialized = true;
+        }
+
+        p.x = newX;
+        p.y = newY;
+      }
+    }
+
+    getRects() {
+      return this.platforms;
+    }
+
+    render(ctx, width, height, elapsed) {
+      const pulse = 0.85 + 0.15 * Math.sin(elapsed * 1.3);
+
+      for (const p of this.platforms) {
+        const px = p.x;
+        const py = p.y;
+        const pw = p.w;
+        const ph = p.h;
+
+        ctx.save();
+
+        // Moving platform guide track rail behind the platform
+        if (p.type === "moving") {
+          ctx.strokeStyle = "rgba(92, 225, 230, 0.22)";
+          ctx.lineWidth = 2;
+          ctx.setLineDash([6, 6]);
+          ctx.beginPath();
+          if (p.axis === "x") {
+            const minX = p.baseX - p.range * width;
+            const maxX = p.baseX + p.range * width + pw;
+            ctx.moveTo(minX, py + ph * 0.5);
+            ctx.lineTo(maxX, py + ph * 0.5);
+          } else {
+            const minY = p.baseY - p.range * height;
+            const maxY = p.baseY + p.range * height + ph;
+            ctx.moveTo(px + pw * 0.5, minY);
+            ctx.lineTo(px + pw * 0.5, maxY);
+          }
+          ctx.stroke();
+          ctx.setLineDash([]);
+        }
+
+        // Support struts under fixed lower steps and elevated side catwalks
+        if (!p.main && p.type === "elevated" && py > height * 0.5) {
+          ctx.strokeStyle = THEME.steelDark;
+          ctx.lineWidth = 6;
+          ctx.beginPath();
+          ctx.moveTo(px + pw * 0.2, py + ph);
+          ctx.lineTo(px + pw * 0.2, height * CONFIG.FLOOR_Y_RATIO);
+          ctx.moveTo(px + pw * 0.8, py + ph);
+          ctx.lineTo(px + pw * 0.8, height * CONFIG.FLOOR_Y_RATIO);
+          ctx.stroke();
+
+          ctx.strokeStyle = THEME.steelLight;
+          ctx.lineWidth = 1;
+          ctx.stroke();
+        } else if (!p.main && p.type === "fixed") {
+          // Heavy solid pillar base under fixed step platforms
+          ctx.fillStyle = "rgba(16, 19, 25, 0.88)";
+          ctx.fillRect(px + 10, py + ph, pw - 20, height * CONFIG.FLOOR_Y_RATIO - (py + ph));
+          ctx.strokeStyle = THEME.brassDark;
+          ctx.lineWidth = 1;
+          ctx.strokeRect(px + 10, py + ph, pw - 20, height * CONFIG.FLOOR_Y_RATIO - (py + ph));
+        }
+
+        // Brass safety handrail on elevated catwalks
+        if (p.rails && !p.main) {
+          const railH = 18;
+          ctx.strokeStyle = THEME.brassMid;
+          ctx.lineWidth = 1.5;
+          ctx.beginPath();
+          ctx.moveTo(px + 6, py - railH);
+          ctx.lineTo(px + pw - 6, py - railH);
+          ctx.stroke();
+
+          for (let rx = px + 10; rx < px + pw - 8; rx += 42) {
+            ctx.beginPath();
+            ctx.moveTo(rx, py);
+            ctx.lineTo(rx, py - railH);
+            ctx.stroke();
+          }
+        }
+
+        // Platform body gradient
+        const bodyGrad = ctx.createLinearGradient(0, py, 0, py + ph);
+        if (p.type === "moving") {
+          bodyGrad.addColorStop(0, "#465162");
+          bodyGrad.addColorStop(0.3, "#27303c");
+          bodyGrad.addColorStop(1, "#12171e");
+        } else {
+          bodyGrad.addColorStop(0, THEME.steelLight);
+          bodyGrad.addColorStop(0.28, THEME.steelMid);
+          bodyGrad.addColorStop(1, THEME.steelDark);
+        }
+        ctx.fillStyle = bodyGrad;
+        ctx.fillRect(px, py, pw, ph);
+
+        // Top rim highlight: cyan for moving, warm amber for fixed/elevated
+        if (p.type === "moving") {
+          ctx.fillStyle = `rgba(92, 225, 230, ${(0.55 * pulse).toFixed(3)})`;
+          ctx.fillRect(px, py, pw, 2.5);
+          // Brass end bumpers
+          ctx.fillStyle = THEME.brassLight;
+          ctx.fillRect(px, py, 6, ph);
+          ctx.fillRect(px + pw - 6, py, 6, ph);
+          // Underside thruster glow strip
+          ctx.fillStyle = `rgba(92, 225, 230, ${(0.35 * pulse).toFixed(3)})`;
+          ctx.fillRect(px + 12, py + ph - 2, pw - 24, 3);
+        } else {
+          ctx.fillStyle = `rgba(245, 178, 86, ${(0.36 * pulse).toFixed(3)})`;
+          ctx.fillRect(px, py, pw, 2);
+          ctx.fillStyle = "rgba(0, 0, 0, 0.55)";
+          ctx.fillRect(px, py + ph - 3, pw, 3);
+        }
+
+        // Rivets across the beam face
+        ctx.fillStyle = p.type === "moving" ? "rgba(126, 242, 246, 0.45)" : "rgba(212, 164, 90, 0.28)";
+        for (let rx = px + 18; rx < px + pw - 14; rx += 36) {
+          ctx.beginPath();
+          ctx.arc(rx, py + ph * 0.52, 1.5, 0, Math.PI * 2);
+          ctx.fill();
+        }
+
+        // Lower sub-floor darkness beneath main deck
+        if (p.main) {
+          const floorGrad = ctx.createLinearGradient(0, py + ph, 0, height);
+          floorGrad.addColorStop(0, "#0b0d12");
+          floorGrad.addColorStop(1, "#050608");
+          ctx.fillStyle = floorGrad;
+          ctx.fillRect(0, py + ph, width, height - (py + ph));
+        }
+
+        ctx.restore();
+      }
+    }
   }
 
   /**
@@ -749,7 +956,7 @@
       }
     }
 
-    update(dt, input) {
+    update(dt, input, platforms) {
       this.syncToViewport();
 
       const axis = input.getHorizontalAxis();
@@ -767,7 +974,12 @@
         EDGE_PADDING,
       } = CONFIG.PLAYER;
 
-      const platforms = getPlatformRects(this.viewport.width, this.viewport.height);
+      // Carry player with the moving platform they were standing on last frame
+      if (this.ridingPlatform) {
+        this.px += this.ridingPlatform.dx;
+        this.py += this.ridingPlatform.dy;
+      }
+      this.ridingPlatform = null;
 
       // Horizontal acceleration & drag
       const accel = this.grounded ? ACCEL : AIR_ACCEL;
@@ -861,10 +1073,11 @@
         const currTop = this.py - this.height;
 
         // Landing on top of platform
-        if (this.vy >= 0 && prevBottom <= plat.y + 10 && currBottom >= plat.y) {
+        if (this.vy >= 0 && prevBottom <= plat.y + 12 && currBottom >= plat.y) {
           this.py = plat.y;
           this.vy = 0;
           this.grounded = true;
+          this.ridingPlatform = plat.type === "moving" ? plat : null;
         } else if (!plat.main && this.vy < 0 && prevTop >= plat.y + plat.h - 10 && currTop <= plat.y + plat.h) {
           // Bumping head on underside of elevated platform
           this.py = plat.y + plat.h + this.height;
@@ -1137,6 +1350,7 @@
     constructor(canvas) {
       this.viewport = new Viewport(canvas);
       this.renderer = new LabRenderer();
+      this.platformManager = new PlatformManager(this.viewport);
       this.input = new InputManager();
       this.player = new Player(this.viewport);
       this.running = false;
@@ -1149,6 +1363,7 @@
     start() {
       if (this.running) return;
       this.viewport.init();
+      this.platformManager.update(0);
       this.input.init();
       this.running = true;
       this.lastTimestamp = performance.now();
@@ -1169,12 +1384,19 @@
     update(dt) {
       this.elapsed += dt;
       this.renderer.update(dt);
-      this.player.update(dt, this.input);
+      this.platformManager.update(dt);
+      this.player.update(dt, this.input, this.platformManager.getRects());
     }
 
     render() {
       const ctx = this.viewport.ctx;
       this.renderer.render(
+        ctx,
+        this.viewport.width,
+        this.viewport.height,
+        this.elapsed
+      );
+      this.platformManager.render(
         ctx,
         this.viewport.width,
         this.viewport.height,
