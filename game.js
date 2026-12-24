@@ -12,13 +12,30 @@
     MAJOR_GRID_EVERY: 4,
     DUST_COUNT: 52,
     FLOOR_Y_RATIO: 0.84,
+    PLATFORM_DEFS: Object.freeze([
+      // Main lower laboratory floor deck
+      Object.freeze({ x: 0, y: 0.84, w: 1, h: 28, rails: true, main: true }),
+      // Left elevated catwalk
+      Object.freeze({ x: 0.04, y: 0.56, w: 0.22, h: 16, rails: true, main: false }),
+      // Right elevated catwalk
+      Object.freeze({ x: 0.74, y: 0.56, w: 0.22, h: 16, rails: true, main: false }),
+      // Center floating bridge platform
+      Object.freeze({ x: 0.36, y: 0.42, w: 0.28, h: 15, rails: false, main: false }),
+    ]),
     PLAYER: Object.freeze({
-      WIDTH: 34,
+      WIDTH: 30,
       HEIGHT: 62,
-      MAX_SPEED: 290,
-      ACCEL: 2200,
-      FRICTION: 1900,
-      EDGE_PADDING: 28,
+      MAX_SPEED: 300,
+      ACCEL: 2400,
+      AIR_ACCEL: 1700,
+      FRICTION: 2100,
+      AIR_DRAG: 450,
+      GRAVITY: 1480,
+      MAX_FALL_SPEED: 880,
+      JUMP_VELOCITY: 615,
+      COYOTE_TIME: 0.11,
+      JUMP_BUFFER_TIME: 0.12,
+      EDGE_PADDING: 22,
     }),
   });
 
@@ -545,18 +562,7 @@
     drawPlatforms(ctx, width, height, elapsed) {
       const pulse = 0.85 + 0.15 * Math.sin(elapsed * 1.3);
 
-      const platforms = [
-        // Main lower laboratory floor deck
-        { x: 0, y: 0.84, w: 1, h: 28, rails: true, main: true },
-        // Left elevated catwalk
-        { x: 0.04, y: 0.56, w: 0.22, h: 16, rails: true, main: false },
-        // Right elevated catwalk
-        { x: 0.74, y: 0.56, w: 0.22, h: 16, rails: true, main: false },
-        // Center floating bridge platform
-        { x: 0.36, y: 0.42, w: 0.28, h: 15, rails: false, main: false },
-      ];
-
-      for (const p of platforms) {
+      for (const p of CONFIG.PLATFORM_DEFS) {
         const px = p.x * width;
         const py = p.y * height;
         const pw = p.w * width;
@@ -637,22 +643,49 @@
   }
 
   /**
-   * Tracks keyboard input for smooth horizontal movement.
+   * Computes solid platform rectangles matching the rendered geometry.
+   */
+  function getPlatformRects(width, height) {
+    return CONFIG.PLATFORM_DEFS.map((p) => ({
+      x: p.x * width,
+      y: p.y * height,
+      w: p.w * width,
+      h: p.h,
+      main: p.main,
+    }));
+  }
+
+  /**
+   * Tracks keyboard input for smooth horizontal movement and jumping.
    */
   class InputManager {
     constructor() {
       this.keys = new Set();
+      this.jumpPressed = false;
+      this.jumpHeld = false;
       this.onKeyDown = (e) => {
-        if (["ArrowLeft", "ArrowRight", "KeyA", "KeyD"].includes(e.code)) {
+        if (["ArrowLeft", "ArrowRight", "KeyA", "KeyD", "Space", "ArrowUp", "KeyW"].includes(e.code)) {
           e.preventDefault();
+          if (["Space", "ArrowUp", "KeyW"].includes(e.code)) {
+            if (!this.keys.has(e.code)) {
+              this.jumpPressed = true;
+            }
+            this.jumpHeld = true;
+          }
           this.keys.add(e.code);
         }
       };
       this.onKeyUp = (e) => {
         this.keys.delete(e.code);
+        if (["Space", "ArrowUp", "KeyW"].includes(e.code)) {
+          this.jumpHeld =
+            this.keys.has("Space") || this.keys.has("ArrowUp") || this.keys.has("KeyW");
+        }
       };
       this.onBlur = () => {
         this.keys.clear();
+        this.jumpPressed = false;
+        this.jumpHeld = false;
       };
     }
 
@@ -673,21 +706,31 @@
       const right = this.keys.has("ArrowRight") || this.keys.has("KeyD") ? 1 : 0;
       return right - left;
     }
+
+    consumeJumpPress() {
+      const pressed = this.jumpPressed;
+      this.jumpPressed = false;
+      return pressed;
+    }
   }
 
   /**
-   * Playable industrial explorer character with smooth movement,
-   * idle breathing animation, and articulated walking cycle.
+   * Playable industrial explorer character with full 2D platformer physics
+   * (gravity, jumping, coyote time, jump buffering, solid AABB collisions).
    */
   class Player {
     constructor(viewport) {
       this.viewport = viewport;
       this.width = CONFIG.PLAYER.WIDTH;
       this.height = CONFIG.PLAYER.HEIGHT;
-      this.x = 0.5; // Normalized initial placement until first resize
-      this.px = 0;
+      this.px = 0; // Center X
+      this.py = 0; // Feet Y
       this.vx = 0;
+      this.vy = 0;
       this.facing = 1; // 1 = right, -1 = left
+      this.grounded = false;
+      this.coyoteTimer = 0;
+      this.jumpBufferTimer = 0;
       this.walkCycle = 0;
       this.idleTime = 0;
       this.initialized = false;
@@ -696,6 +739,8 @@
     syncToViewport() {
       if (!this.initialized && this.viewport.width > 0) {
         this.px = this.viewport.width * 0.5;
+        this.py = this.viewport.height * CONFIG.FLOOR_Y_RATIO;
+        this.grounded = true;
         this.initialized = true;
       } else {
         const minX = CONFIG.PLAYER.EDGE_PADDING;
@@ -708,14 +753,32 @@
       this.syncToViewport();
 
       const axis = input.getHorizontalAxis();
-      const { MAX_SPEED, ACCEL, FRICTION, EDGE_PADDING } = CONFIG.PLAYER;
+      const {
+        MAX_SPEED,
+        ACCEL,
+        AIR_ACCEL,
+        FRICTION,
+        AIR_DRAG,
+        GRAVITY,
+        MAX_FALL_SPEED,
+        JUMP_VELOCITY,
+        COYOTE_TIME,
+        JUMP_BUFFER_TIME,
+        EDGE_PADDING,
+      } = CONFIG.PLAYER;
+
+      const platforms = getPlatformRects(this.viewport.width, this.viewport.height);
+
+      // Horizontal acceleration & drag
+      const accel = this.grounded ? ACCEL : AIR_ACCEL;
+      const drag = this.grounded ? FRICTION : AIR_DRAG;
 
       if (axis !== 0) {
-        this.vx += axis * ACCEL * dt;
+        this.vx += axis * accel * dt;
         this.vx = Math.max(-MAX_SPEED, Math.min(MAX_SPEED, this.vx));
         this.facing = axis;
       } else {
-        const drop = FRICTION * dt;
+        const drop = drag * dt;
         if (Math.abs(this.vx) <= drop) {
           this.vx = 0;
         } else {
@@ -723,6 +786,37 @@
         }
       }
 
+      // Track jump buffer & coyote time for responsive jumping
+      if (input.consumeJumpPress()) {
+        this.jumpBufferTimer = JUMP_BUFFER_TIME;
+      } else {
+        this.jumpBufferTimer = Math.max(0, this.jumpBufferTimer - dt);
+      }
+
+      if (this.grounded) {
+        this.coyoteTimer = COYOTE_TIME;
+      } else {
+        this.coyoteTimer = Math.max(0, this.coyoteTimer - dt);
+      }
+
+      // Execute jump if buffered and within coyote time
+      if (this.jumpBufferTimer > 0 && this.coyoteTimer > 0) {
+        this.vy = -JUMP_VELOCITY;
+        this.grounded = false;
+        this.coyoteTimer = 0;
+        this.jumpBufferTimer = 0;
+      }
+
+      // Variable jump height when releasing jump early
+      if (!input.jumpHeld && this.vy < -JUMP_VELOCITY * 0.45) {
+        this.vy *= Math.pow(0.28, dt);
+      }
+
+      // Gravity
+      this.vy = Math.min(MAX_FALL_SPEED, this.vy + GRAVITY * dt);
+
+      // --- Horizontal move + solid AABB collision ---
+      const halfW = this.width * 0.5;
       this.px += this.vx * dt;
 
       const minX = EDGE_PADDING;
@@ -735,47 +829,107 @@
         this.vx = 0;
       }
 
+      for (const plat of platforms) {
+        if (plat.main) continue;
+        const playerTop = this.py - this.height;
+        const playerBottom = this.py;
+        const overlapsY = playerBottom > plat.y + 4 && playerTop < plat.y + plat.h - 2;
+        if (!overlapsY) continue;
+
+        if (this.px + halfW > plat.x && this.px - halfW < plat.x + plat.w) {
+          if (this.vx > 0) {
+            this.px = plat.x - halfW;
+            this.vx = 0;
+          } else if (this.vx < 0) {
+            this.px = plat.x + plat.w + halfW;
+            this.vx = 0;
+          }
+        }
+      }
+
+      // --- Vertical move + solid AABB collision ---
+      const prevBottom = this.py;
+      const prevTop = this.py - this.height;
+      this.py += this.vy * dt;
+      this.grounded = false;
+
+      for (const plat of platforms) {
+        const overlapsX = this.px + halfW > plat.x + 2 && this.px - halfW < plat.x + plat.w - 2;
+        if (!overlapsX) continue;
+
+        const currBottom = this.py;
+        const currTop = this.py - this.height;
+
+        // Landing on top of platform
+        if (this.vy >= 0 && prevBottom <= plat.y + 10 && currBottom >= plat.y) {
+          this.py = plat.y;
+          this.vy = 0;
+          this.grounded = true;
+        } else if (!plat.main && this.vy < 0 && prevTop >= plat.y + plat.h - 10 && currTop <= plat.y + plat.h) {
+          // Bumping head on underside of elevated platform
+          this.py = plat.y + plat.h + this.height;
+          this.vy = 0;
+        }
+      }
+
+      // Safety clamp so player never falls past the main floor
+      const floorY = this.viewport.height * CONFIG.FLOOR_Y_RATIO;
+      if (this.py > floorY) {
+        this.py = floorY;
+        this.vy = 0;
+        this.grounded = true;
+      }
+
+      // Update animation timers
       const speedRatio = Math.abs(this.vx) / MAX_SPEED;
       this.idleTime += dt;
-      if (speedRatio > 0.05) {
+      if (this.grounded && speedRatio > 0.05) {
         this.walkCycle += dt * (4.5 + speedRatio * 7.5);
       } else {
-        // Gently settle stride toward neutral
         this.walkCycle *= Math.pow(0.08, dt);
       }
     }
 
     render(ctx) {
       this.syncToViewport();
-      const groundY = this.viewport.height * CONFIG.FLOOR_Y_RATIO;
+      const footY = this.py;
       const speedRatio = Math.min(1, Math.abs(this.vx) / CONFIG.PLAYER.MAX_SPEED);
-      const isMoving = speedRatio > 0.05;
+      const isMoving = this.grounded && speedRatio > 0.05;
+      const isAirborne = !this.grounded;
 
       // Animation parameters
       const walkSin = Math.sin(this.walkCycle);
       const bobY = isMoving
         ? Math.abs(Math.sin(this.walkCycle)) * -3.5 * speedRatio
-        : Math.sin(this.idleTime * 2.4) * 1.6;
-      const legSwing = isMoving ? walkSin * 11 * speedRatio : 0;
-      const armSwing = isMoving ? -walkSin * 9 * speedRatio : Math.sin(this.idleTime * 2.4) * 1.2;
+        : isAirborne
+          ? 0
+          : Math.sin(this.idleTime * 2.4) * 1.6;
+      const legSwing = isMoving ? walkSin * 11 * speedRatio : isAirborne ? (this.vy < 0 ? -6 : 5) : 0;
+      const armSwing = isMoving
+        ? -walkSin * 9 * speedRatio
+        : isAirborne
+          ? -8
+          : Math.sin(this.idleTime * 2.4) * 1.2;
       const lean = this.vx / CONFIG.PLAYER.MAX_SPEED * 0.09;
       const glowPulse = 0.85 + 0.15 * Math.sin(this.idleTime * 3.8);
 
       ctx.save();
 
-      // Grounded contact shadow on the metal deck
-      ctx.fillStyle = "rgba(0, 0, 0, 0.52)";
-      ctx.beginPath();
-      ctx.ellipse(this.px, groundY + 1, 20 + speedRatio * 3, 4.5, 0, 0, Math.PI * 2);
-      ctx.fill();
+      // Grounded contact shadow on the metal deck when near floor/platform
+      if (this.grounded) {
+        ctx.fillStyle = "rgba(0, 0, 0, 0.52)";
+        ctx.beginPath();
+        ctx.ellipse(this.px, footY + 1, 20 + speedRatio * 3, 4.5, 0, 0, Math.PI * 2);
+        ctx.fill();
+      }
 
       // Soft warm/cyan rim aura for high figure-ground readability
       const aura = ctx.createRadialGradient(
         this.px,
-        groundY - 32 + bobY,
+        footY - 32 + bobY,
         4,
         this.px,
-        groundY - 32 + bobY,
+        footY - 32 + bobY,
         46
       );
       aura.addColorStop(0, "rgba(255, 224, 168, 0.16)");
@@ -783,11 +937,11 @@
       aura.addColorStop(1, "rgba(92, 225, 230, 0)");
       ctx.fillStyle = aura;
       ctx.beginPath();
-      ctx.arc(this.px, groundY - 32 + bobY, 46, 0, Math.PI * 2);
+      ctx.arc(this.px, footY - 32 + bobY, 46, 0, Math.PI * 2);
       ctx.fill();
 
       // Transform to character anchor (feet center)
-      ctx.translate(this.px, groundY);
+      ctx.translate(this.px, footY);
       ctx.scale(this.facing, 1);
       ctx.rotate(lean);
 
