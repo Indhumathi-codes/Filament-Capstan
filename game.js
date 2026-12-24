@@ -667,6 +667,253 @@
   }
 
   /**
+   * Central tungsten-glow capstan winch mechanism with rotating gear drum,
+   * glowing filament coils, pedestal, pulley sheaves, and linked anchor chains.
+   */
+  class CapstanMechanism {
+    constructor(viewport) {
+      this.viewport = viewport;
+      this.angle = 0;
+      this.chainOffset = 0;
+      this.elapsed = 0;
+    }
+
+    update(dt) {
+      this.elapsed += dt;
+      // Smooth mechanical rotation with subtle industrial torque pulse
+      const angularSpeed = 0.55 + 0.08 * Math.sin(this.elapsed * 1.1);
+      this.angle += angularSpeed * dt;
+      this.chainOffset += angularSpeed * 38 * dt;
+    }
+
+    render(ctx) {
+      const width = this.viewport.width;
+      const height = this.viewport.height;
+      if (width <= 0 || height <= 0) return;
+
+      const cx = width * 0.5;
+      const cy = height * 0.60;
+      const radius = Math.min(width, height) * 0.145;
+      const floorY = height * CONFIG.FLOOR_Y_RATIO;
+      const flicker = 0.88 + 0.12 * Math.sin(this.elapsed * 3.1) +
+        0.03 * Math.sin(this.elapsed * 12.3);
+
+      ctx.save();
+
+      // 1. Linked anchor chains extending from the capstan drum to anchor points
+      const leftAnchorX = width * 0.18;
+      const rightAnchorX = width * 0.82;
+      const upperAnchorY = height * 0.065;
+
+      // Overhead tension chains
+      this.drawChain(ctx, cx - radius * 0.72, cy - radius * 0.35, cx - radius * 1.35, upperAnchorY, this.chainOffset);
+      this.drawChain(ctx, cx + radius * 0.72, cy - radius * 0.35, cx + radius * 1.35, upperAnchorY, -this.chainOffset);
+
+      // Lateral control chains running to side catwalk sheaves
+      this.drawChain(ctx, cx - radius * 0.88, cy + radius * 0.1, leftAnchorX, height * 0.56 + 15, this.chainOffset * 0.85);
+      this.drawChain(ctx, cx + radius * 0.88, cy + radius * 0.1, rightAnchorX, height * 0.56 + 15, -this.chainOffset * 0.85);
+
+      // Brass anchor pulley sheaves at side endpoints
+      this.drawSheave(ctx, leftAnchorX, height * 0.56 + 15, 11, this.angle * 1.8);
+      this.drawSheave(ctx, rightAnchorX, height * 0.56 + 15, 11, -this.angle * 1.8);
+
+      // 2. Heavy pedestal frame anchored to the laboratory floor
+      ctx.fillStyle = "#12151c";
+      ctx.strokeStyle = THEME.brassDark;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(cx - radius * 0.85, floorY);
+      ctx.lineTo(cx - radius * 0.52, cy + radius * 0.1);
+      ctx.lineTo(cx + radius * 0.52, cy + radius * 0.1);
+      ctx.lineTo(cx + radius * 0.85, floorY);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+
+      // Base mounting plate
+      ctx.fillStyle = THEME.brassDark;
+      ctx.fillRect(cx - radius * 0.98, floorY - 12, radius * 1.96, 12);
+      ctx.fillStyle = THEME.brassLight;
+      ctx.fillRect(cx - radius * 0.98, floorY - 12, radius * 1.96, 2);
+
+      // 3. Large warm tungsten bloom behind the capstan drum
+      const haloRadius = radius * 2.5;
+      const halo = ctx.createRadialGradient(cx, cy, radius * 0.25, cx, cy, haloRadius);
+      halo.addColorStop(0, `rgba(255, 178, 72, ${(0.34 * flicker).toFixed(3)})`);
+      halo.addColorStop(0.45, `rgba(232, 106, 36, ${(0.12 * flicker).toFixed(3)})`);
+      halo.addColorStop(1, "rgba(232, 106, 36, 0)");
+      ctx.fillStyle = halo;
+      ctx.beginPath();
+      ctx.arc(cx, cy, haloRadius, 0, Math.PI * 2);
+      ctx.fill();
+
+      // 4. Rotating toothed outer flywheel gear
+      ctx.save();
+      ctx.translate(cx, cy);
+      ctx.rotate(this.angle);
+
+      const teeth = 16;
+      const outerR = radius * 1.06;
+      const innerR = radius * 0.92;
+      ctx.fillStyle = "#262c36";
+      ctx.strokeStyle = THEME.brassMid;
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      for (let i = 0; i < teeth; i += 1) {
+        const a0 = (i / teeth) * Math.PI * 2;
+        const a1 = a0 + (Math.PI * 2) / (teeth * 4);
+        const a2 = a0 + (Math.PI * 2) / (teeth * 2);
+        const a3 = a0 + (Math.PI * 6) / (teeth * 4);
+        if (i === 0) ctx.moveTo(Math.cos(a0) * innerR, Math.sin(a0) * innerR);
+        else ctx.lineTo(Math.cos(a0) * innerR, Math.sin(a0) * innerR);
+        ctx.lineTo(Math.cos(a1) * outerR, Math.sin(a1) * outerR);
+        ctx.lineTo(Math.cos(a2) * outerR, Math.sin(a2) * outerR);
+        ctx.lineTo(Math.cos(a3) * innerR, Math.sin(a3) * innerR);
+      }
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+
+      // 5. Glowing tungsten filament ring inside the drum
+      ctx.save();
+      ctx.strokeStyle = THEME.filamentAmber;
+      ctx.shadowColor = THEME.filamentOrange;
+      ctx.shadowBlur = 18 * flicker;
+      ctx.lineWidth = Math.max(4, radius * 0.085);
+      ctx.beginPath();
+      ctx.arc(0, 0, radius * 0.72, 0, Math.PI * 2);
+      ctx.stroke();
+
+      ctx.strokeStyle = THEME.filamentWhite;
+      ctx.lineWidth = Math.max(1.5, radius * 0.025);
+      ctx.stroke();
+      ctx.restore();
+
+      // 6. Rotating brass spokes & filament arcs
+      const spokes = 6;
+      for (let i = 0; i < spokes; i += 1) {
+        const sa = (i / spokes) * Math.PI * 2;
+        ctx.save();
+        ctx.rotate(sa);
+
+        // Heavy brass spoke
+        ctx.fillStyle = THEME.brassMid;
+        ctx.strokeStyle = THEME.brassDark;
+        ctx.lineWidth = 1.2;
+        ctx.fillRect(radius * 0.2, -5, radius * 0.68, 10);
+        ctx.strokeRect(radius * 0.2, -5, radius * 0.68, 10);
+
+        // Small glowing filament coil on each spoke
+        ctx.fillStyle = THEME.filamentWhite;
+        ctx.shadowColor = THEME.filamentAmber;
+        ctx.shadowBlur = 8 * flicker;
+        ctx.fillRect(radius * 0.42, -2, radius * 0.22, 4);
+        ctx.restore();
+      }
+
+      // 7. Central hub cap & bolt ring
+      const hubGrad = ctx.createRadialGradient(-4, -4, 3, 0, 0, radius * 0.28);
+      hubGrad.addColorStop(0, THEME.brassLight);
+      hubGrad.addColorStop(0.6, THEME.brassMid);
+      hubGrad.addColorStop(1, THEME.brassDark);
+      ctx.fillStyle = hubGrad;
+      ctx.strokeStyle = "#181410";
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(0, 0, radius * 0.28, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+
+      // Bolt circle
+      ctx.fillStyle = "#181410";
+      for (let i = 0; i < 6; i += 1) {
+        const ba = (i / 6) * Math.PI * 2;
+        ctx.beginPath();
+        ctx.arc(Math.cos(ba) * radius * 0.19, Math.sin(ba) * radius * 0.19, 2.2, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      // Glowing tungsten core eye
+      ctx.fillStyle = THEME.filamentWhite;
+      ctx.shadowColor = THEME.filamentAmber;
+      ctx.shadowBlur = 14 * flicker;
+      ctx.beginPath();
+      ctx.arc(0, 0, Math.max(4, radius * 0.085), 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.restore();
+      ctx.restore();
+    }
+
+    drawChain(ctx, x1, y1, x2, y2, scrollOffset) {
+      const dx = x2 - x1;
+      const dy = y2 - y1;
+      const dist = Math.hypot(dx, dy);
+      if (dist < 4) return;
+      const angle = Math.atan2(dy, dx);
+      const linkSpacing = 14;
+      const offset = ((scrollOffset % linkSpacing) + linkSpacing) % linkSpacing;
+
+      ctx.save();
+      ctx.translate(x1, y1);
+      ctx.rotate(angle);
+
+      // Subtle dark chain shadow line
+      ctx.strokeStyle = "rgba(0, 0, 0, 0.5)";
+      ctx.lineWidth = 6;
+      ctx.beginPath();
+      ctx.moveTo(0, 0);
+      ctx.lineTo(dist, 0);
+      ctx.stroke();
+
+      // Alternating heavy brass/iron chain links
+      for (let d = offset; d < dist; d += linkSpacing) {
+        const isEven = Math.floor((d - offset) / linkSpacing) % 2 === 0;
+        ctx.strokeStyle = isEven ? "#9c7134" : "#5e431f";
+        ctx.lineWidth = isEven ? 2.4 : 2;
+        ctx.beginPath();
+        if (isEven) {
+          ctx.ellipse(d, 0, 6.5, 3.4, 0, 0, Math.PI * 2);
+        } else {
+          ctx.moveTo(d - 5, 0);
+          ctx.lineTo(d + 5, 0);
+        }
+        ctx.stroke();
+      }
+
+      ctx.restore();
+    }
+
+    drawSheave(ctx, x, y, r, angle) {
+      ctx.save();
+      ctx.translate(x, y);
+      ctx.rotate(angle);
+      ctx.fillStyle = "#2b313c";
+      ctx.strokeStyle = THEME.brassLight;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(0, 0, r, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.strokeStyle = THEME.brassDark;
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.moveTo(-r + 3, 0);
+      ctx.lineTo(r - 3, 0);
+      ctx.moveTo(0, -r + 3);
+      ctx.lineTo(0, r - 3);
+      ctx.stroke();
+
+      ctx.fillStyle = THEME.filamentAmber;
+      ctx.beginPath();
+      ctx.arc(0, 0, 3, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+  }
+
+  /**
    * Manages fixed, elevated, and moving platforms with smooth oscillation
    * and frame-to-frame deltas so the player rides moving platforms cleanly.
    */
@@ -1350,6 +1597,7 @@
     constructor(canvas) {
       this.viewport = new Viewport(canvas);
       this.renderer = new LabRenderer();
+      this.capstan = new CapstanMechanism(this.viewport);
       this.platformManager = new PlatformManager(this.viewport);
       this.input = new InputManager();
       this.player = new Player(this.viewport);
@@ -1384,6 +1632,7 @@
     update(dt) {
       this.elapsed += dt;
       this.renderer.update(dt);
+      this.capstan.update(dt);
       this.platformManager.update(dt);
       this.player.update(dt, this.input, this.platformManager.getRects());
     }
@@ -1396,6 +1645,7 @@
         this.viewport.height,
         this.elapsed
       );
+      this.capstan.render(ctx);
       this.platformManager.render(
         ctx,
         this.viewport.width,
