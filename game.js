@@ -1605,18 +1605,45 @@
       }));
     }
 
+    setLevel(level) {
+      this.level = level;
+      const baseDefs = CONFIG.PLATFORM_DEFS;
+      const level2Extras = level >= 2
+        ? [
+            // Extra split-lane upper & mid bridges for Level 2
+            Object.freeze({ id: "l2-upper-left", type: "elevated", x: 0.22, y: 0.34, w: 0.14, h: 14, rails: true, main: false }),
+            Object.freeze({ id: "l2-upper-right", type: "elevated", x: 0.64, y: 0.34, w: 0.14, h: 14, rails: true, main: false }),
+          ]
+        : [];
+
+      this.activeDefs = [...baseDefs, ...level2Extras];
+      this.platforms = this.activeDefs.map((def) => ({
+        ...def,
+        x: 0,
+        y: 0,
+        w: 0,
+        h: def.h,
+        dx: 0,
+        dy: 0,
+        baseX: 0,
+        baseY: 0,
+        initialized: false,
+      }));
+    }
+
     update(dt) {
       this.elapsed += dt;
       const width = this.viewport.width;
       const height = this.viewport.height;
       if (width <= 0 || height <= 0) return;
 
+      const defs = this.activeDefs || CONFIG.PLATFORM_DEFS;
       for (const p of this.platforms) {
-        const targetW = p.w * width;
-        // Restore normalized width if overwritten on first pass
-        const normW = CONFIG.PLATFORM_DEFS.find((d) => d.id === p.id).w;
-        const normX = CONFIG.PLATFORM_DEFS.find((d) => d.id === p.id).x;
-        const normY = CONFIG.PLATFORM_DEFS.find((d) => d.id === p.id).y;
+        const def = defs.find((d) => d.id === p.id);
+        if (!def) continue;
+        const normW = def.w;
+        const normX = def.x;
+        const normY = def.y;
 
         p.w = normW * width;
         p.baseX = normX * width;
@@ -1626,7 +1653,8 @@
         let newY = p.baseY;
 
         if (p.type === "moving") {
-          const offset = Math.sin(this.elapsed * p.speed + p.phase) * p.range;
+          const speedMult = this.level >= 2 ? 1.35 : 1.0;
+          const offset = Math.sin(this.elapsed * p.speed * speedMult + p.phase) * p.range;
           if (p.axis === "x") {
             newX = (normX + offset) * width;
           } else {
@@ -2520,6 +2548,10 @@
       ];
     }
 
+    setLevel(level) {
+      this.cycleDuration = level >= 2 ? 4.6 : 6.0;
+    }
+
     update(dt) {
       this.elapsed += dt;
       for (const b of this.barriers) {
@@ -2678,6 +2710,7 @@
       this.player = new Player(this.viewport);
       this.started = false;
       this.level = 1;
+      this.unlockedLevel = 1;
       this.levelCompleted = false;
       this.running = false;
       this.rafId = null;
@@ -2698,6 +2731,9 @@
     showLevelComplete() {
       if (this.levelCompleted) return;
       this.levelCompleted = true;
+      if (this.level >= this.unlockedLevel) {
+        this.unlockedLevel = Math.min(2, this.level + 1);
+      }
 
       const overlay = document.getElementById("level-complete-overlay");
       const eyebrow = document.getElementById("complete-eyebrow");
@@ -2730,13 +2766,16 @@
     }
 
     advanceLevel() {
+      if (this.level === 1 && this.unlockedLevel < 2) return;
       const overlay = document.getElementById("level-complete-overlay");
       if (overlay) overlay.classList.add("is-hidden");
 
-      if (this.level === 1) {
+      if (this.level === 1 && this.unlockedLevel >= 2) {
         this.level = 2;
       }
       this.capstan.maxSteps = this.level === 1 ? 8 : 10;
+      this.platformManager.setLevel(this.level);
+      this.barriers.setLevel(this.level);
       this.resetLevel();
     }
 
