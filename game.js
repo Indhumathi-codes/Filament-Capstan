@@ -728,7 +728,7 @@
     render(ctx, width, height) {
       const absStr = Math.abs(this.strength);
 
-      // 1. Streaming airflow lines across the laboratory chamber
+      // Streaming airflow lines across the laboratory chamber
       if (absStr > 0.04) {
         const isResist = this.strength > 0;
         const rgb = isResist ? "245, 146, 56" : "92, 225, 230";
@@ -755,58 +755,6 @@
         }
         ctx.restore();
       }
-
-      // 2. Compact top-right diegetic vacuum current indicator gauge
-      const boxW = 158;
-      const boxH = 44;
-      const bx = width - boxW - 20;
-      const by = 16;
-
-      ctx.save();
-      ctx.fillStyle = "rgba(10, 12, 16, 0.78)";
-      ctx.strokeStyle = absStr > 0.25
-        ? (this.strength > 0 ? "rgba(245, 146, 56, 0.65)" : "rgba(92, 225, 230, 0.65)")
-        : "rgba(184, 137, 67, 0.3)";
-      ctx.lineWidth = 1.2;
-      ctx.beginPath();
-      ctx.roundRect(bx, by, boxW, boxH, 5);
-      ctx.fill();
-      ctx.stroke();
-
-      ctx.font = 'bold 10px "Courier New", Courier, monospace';
-      ctx.fillStyle = "rgba(226, 212, 186, 0.85)";
-      ctx.textAlign = "left";
-      ctx.textBaseline = "top";
-      ctx.fillText("CURRENT", bx + 10, by + 7);
-
-      ctx.textAlign = "right";
-      ctx.fillStyle = absStr < 0.15
-        ? "rgba(226, 212, 186, 0.65)"
-        : (this.strength > 0 ? "#f5a642" : "#7ef2f6");
-      ctx.fillText(this.stateLabel, bx + boxW - 10, by + 7);
-
-      // Center-zero bidirectional bar meter
-      const barX = bx + 10;
-      const barY = by + 26;
-      const barW = boxW - 20;
-      const barH = 8;
-      const midX = barX + barW * 0.5;
-
-      ctx.fillStyle = "rgba(255, 255, 255, 0.08)";
-      ctx.fillRect(barX, barY, barW, barH);
-
-      const fillW = (this.strength * barW) * 0.5;
-      ctx.fillStyle = this.strength >= 0 ? "#f5a642" : "#5ce1e6";
-      if (fillW >= 0) {
-        ctx.fillRect(midX, barY, fillW, barH);
-      } else {
-        ctx.fillRect(midX + fillW, barY, -fillW, barH);
-      }
-
-      ctx.fillStyle = "rgba(255, 255, 255, 0.45)";
-      ctx.fillRect(midX - 0.5, barY - 2, 1, barH + 4);
-
-      ctx.restore();
     }
   }
 
@@ -2253,6 +2201,161 @@
   }
 
   /**
+   * Futuristic industrial HUD displaying player status, level info,
+   * capstan progress, barge position, and shifting vacuum current.
+   */
+  class LabHUD {
+    render(ctx, width, height, state) {
+      const { player, capstan, currents, elapsed } = state;
+      const pad = 16;
+      const panelH = 52;
+      const panelY = 44; // Sit cleanly below the subtle top-left nameplate
+      const mono = '"Courier New", Courier, monospace';
+
+      ctx.save();
+
+      // --- Left Panel: Level & Player Status ---
+      const leftW = Math.min(230, Math.max(175, width * 0.19));
+      this.drawPanel(ctx, pad, panelY, leftW, panelH, "rgba(184, 137, 67, 0.38)");
+
+      ctx.font = `bold 10px ${mono}`;
+      ctx.fillStyle = "rgba(212, 164, 90, 0.9)";
+      ctx.textAlign = "left";
+      ctx.textBaseline = "top";
+      ctx.fillText("SECTOR 01  ·  VACUUM BAY", pad + 10, panelY + 8);
+
+      const pStatus = capstan.inRange
+        ? "AT CAPSTAN"
+        : player.grounded
+          ? "GROUNDED"
+          : "AIRBORNE";
+      const statusColor = capstan.inRange ? "#7ef2f6" : "#fff1d0";
+      ctx.fillStyle = "rgba(226, 212, 186, 0.65)";
+      ctx.fillText("SUIT:", pad + 10, panelY + 26);
+      ctx.fillStyle = statusColor;
+      ctx.fillText(pStatus, pad + 48, panelY + 26);
+
+      // Compact elapsed clock on the right of the left panel
+      const mins = Math.floor(elapsed / 60).toString().padStart(2, "0");
+      const secs = Math.floor(elapsed % 60).toString().padStart(2, "0");
+      ctx.textAlign = "right";
+      ctx.fillStyle = "rgba(226, 212, 186, 0.55)";
+      ctx.fillText(`${mins}:${secs}`, pad + leftW - 10, panelY + 26);
+
+      // --- Center Panel: Capstan Progress & Barge Mooring Position ---
+      const centerW = Math.min(310, Math.max(210, width * 0.28));
+      const centerX = width * 0.5 - centerW * 0.5;
+      const isComplete = capstan.steps >= capstan.maxSteps;
+      this.drawPanel(
+        ctx,
+        centerX,
+        panelY,
+        centerW,
+        panelH,
+        isComplete ? "rgba(92, 225, 230, 0.65)" : "rgba(245, 166, 66, 0.45)"
+      );
+
+      const pct = Math.round((capstan.steps / capstan.maxSteps) * 100);
+      ctx.font = `bold 10px ${mono}`;
+      ctx.textAlign = "left";
+      ctx.fillStyle = isComplete ? "#7ef2f6" : "rgba(245, 182, 92, 0.95)";
+      ctx.fillText(
+        isComplete ? "BARGE DOCKED" : `CAPSTAN  ${capstan.steps}/${capstan.maxSteps}`,
+        centerX + 10,
+        panelY + 8
+      );
+
+      // Barge normalized distance remaining to dock
+      const bargeDistM = Math.max(0, (1 - capstan.windProgress) * 18.0).toFixed(1);
+      ctx.textAlign = "right";
+      ctx.fillStyle = "rgba(226, 212, 186, 0.78)";
+      ctx.fillText(`BARGE ${bargeDistM}m  ·  ${pct}%`, centerX + centerW - 10, panelY + 8);
+
+      // Segmented ratchet progress bar
+      const segCount = capstan.maxSteps;
+      const barX = centerX + 10;
+      const barY = panelY + 28;
+      const barW = centerW - 20;
+      const gap = 4;
+      const segW = (barW - gap * (segCount - 1)) / segCount;
+      for (let i = 0; i < segCount; i += 1) {
+        const filled = i < capstan.steps;
+        ctx.fillStyle = filled
+          ? (isComplete ? "#7ef2f6" : "#f5a642")
+          : "rgba(255, 255, 255, 0.08)";
+        ctx.fillRect(barX + i * (segW + gap), barY, segW, 10);
+      }
+
+      // --- Right Panel: Shifting Vacuum Current ---
+      const rightW = Math.min(200, Math.max(155, width * 0.17));
+      const rightX = width - rightW - pad;
+      const absStr = Math.abs(currents.strength);
+      this.drawPanel(
+        ctx,
+        rightX,
+        panelY,
+        rightW,
+        panelH,
+        absStr > 0.25
+          ? (currents.strength > 0 ? "rgba(245, 146, 56, 0.65)" : "rgba(92, 225, 230, 0.65)")
+          : "rgba(184, 137, 67, 0.35)"
+      );
+
+      ctx.font = `bold 10px ${mono}`;
+      ctx.textAlign = "left";
+      ctx.fillStyle = "rgba(226, 212, 186, 0.85)";
+      ctx.fillText("CURRENT", rightX + 10, panelY + 8);
+
+      ctx.textAlign = "right";
+      ctx.fillStyle = absStr < 0.15
+        ? "rgba(226, 212, 186, 0.65)"
+        : (currents.strength > 0 ? "#f5a642" : "#7ef2f6");
+      ctx.fillText(currents.stateLabel, rightX + rightW - 10, panelY + 8);
+
+      // Center-zero bidirectional meter
+      const cBarX = rightX + 10;
+      const cBarY = panelY + 29;
+      const cBarW = rightW - 20;
+      const cBarH = 8;
+      const midX = cBarX + cBarW * 0.5;
+      ctx.fillStyle = "rgba(255, 255, 255, 0.08)";
+      ctx.fillRect(cBarX, cBarY, cBarW, cBarH);
+
+      const fillW = currents.strength * cBarW * 0.5;
+      ctx.fillStyle = currents.strength >= 0 ? "#f5a642" : "#5ce1e6";
+      if (fillW >= 0) ctx.fillRect(midX, cBarY, fillW, cBarH);
+      else ctx.fillRect(midX + fillW, cBarY, -fillW, cBarH);
+
+      ctx.fillStyle = "rgba(255, 255, 255, 0.45)";
+      ctx.fillRect(midX - 0.5, cBarY - 2, 1, cBarH + 4);
+
+      // --- Subtle Bottom Controls Strip ---
+      const hint = "A / D  MOVE   ·   SPACE / W  JUMP   ·   E  WIND CAPSTAN   ·   Q  RELEASE";
+      ctx.font = `10px ${mono}`;
+      ctx.textAlign = "center";
+      ctx.textBaseline = "bottom";
+      ctx.fillStyle = "rgba(226, 212, 186, 0.48)";
+      ctx.fillText(hint, width * 0.5, height - 14);
+
+      ctx.restore();
+    }
+
+    drawPanel(ctx, x, y, w, h, borderColor) {
+      ctx.fillStyle = "rgba(8, 10, 14, 0.78)";
+      ctx.strokeStyle = borderColor;
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.roundRect(x, y, w, h, 5);
+      ctx.fill();
+      ctx.stroke();
+
+      // Subtle brass corner tick accent
+      ctx.fillStyle = borderColor;
+      ctx.fillRect(x, y + 6, 2.5, h - 12);
+    }
+  }
+
+  /**
    * Main engine managing the animation loop and subsystems.
    */
   class Game {
@@ -2262,6 +2365,7 @@
       this.currents = new CurrentSystem(this.viewport);
       this.capstan = new CapstanMechanism(this.viewport);
       this.platformManager = new PlatformManager(this.viewport);
+      this.hud = new LabHUD();
       this.input = new InputManager();
       this.player = new Player(this.viewport);
       this.running = false;
@@ -2322,6 +2426,14 @@
       );
       this.player.render(ctx);
       ctx.restore();
+
+      // Screen-space industrial HUD (unaffected by micro-shake)
+      this.hud.render(ctx, this.viewport.width, this.viewport.height, {
+        player: this.player,
+        capstan: this.capstan,
+        currents: this.currents,
+        elapsed: this.elapsed,
+      });
     }
 
     loop(timestamp) {
