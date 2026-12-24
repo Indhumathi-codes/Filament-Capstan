@@ -667,12 +667,204 @@
   }
 
   /**
+   * Heavy industrial suspended barge pulled by the capstan's anchor chain
+   * with inertia, drag resistance, subtle pitch tilt, and exhaust puffs.
+   */
+  class IndustrialBarge {
+    constructor(viewport) {
+      this.viewport = viewport;
+      this.x = 0;
+      this.y = 0;
+      this.vx = 0;
+      this.vy = 0;
+      this.tilt = 0;
+      this.elapsed = 0;
+      this.initialized = false;
+      this.exhaust = [];
+    }
+
+    getDimensions() {
+      return {
+        w: Math.max(128, this.viewport.width * 0.145),
+        h: 40,
+      };
+    }
+
+    getMooringRing() {
+      const { w, h } = this.getDimensions();
+      return {
+        x: this.x - w * 0.44,
+        y: this.y + h * 0.36,
+      };
+    }
+
+    update(dt, windProgress) {
+      this.elapsed += dt;
+      const width = this.viewport.width;
+      const height = this.viewport.height;
+      if (width <= 0 || height <= 0) return;
+
+      const slack = 1 - windProgress;
+      const bobTarget = Math.sin(this.elapsed * 1.35) * (4 + slack * 5);
+      const swayTarget = Math.cos(this.elapsed * 0.85) * (3 + slack * 5);
+
+      const targetX = width * (0.83 - windProgress * 0.13) + swayTarget;
+      const targetY = height * (0.29 - windProgress * 0.10) + bobTarget;
+
+      if (!this.initialized) {
+        this.x = targetX;
+        this.y = targetY;
+        this.initialized = true;
+      }
+
+      // Heavy mass spring-damper for realistic pulling resistance & inertia
+      const pullStiffness = 2.6 + windProgress * 1.8;
+      const damping = 0.08;
+      const ax = (targetX - this.x) * pullStiffness;
+      const ay = (targetY - this.y) * pullStiffness;
+
+      this.vx += ax * dt;
+      this.vy += ay * dt;
+      const dragFactor = Math.pow(damping, dt);
+      this.vx *= dragFactor;
+      this.vy *= dragFactor;
+
+      this.x += this.vx * dt;
+      this.y += this.vy * dt;
+
+      // Subtle hull pitch proportional to horizontal drag velocity
+      const targetTilt = Math.max(-0.08, Math.min(0.08, this.vx * 0.0009));
+      this.tilt += (targetTilt - this.tilt) * Math.min(1, dt * 4);
+
+      // Emit occasional warm steam/exhaust puffs when being pulled hard
+      const speed = Math.hypot(this.vx, this.vy);
+      if (speed > 14 && Math.random() < dt * 10) {
+        const { w, h } = this.getDimensions();
+        this.exhaust.push({
+          x: this.x + (Math.random() - 0.5) * w * 0.5,
+          y: this.y + h + 2,
+          vy: 18 + Math.random() * 20,
+          r: 4 + Math.random() * 4,
+          life: 0.65,
+          maxLife: 0.65,
+        });
+      }
+
+      for (let i = this.exhaust.length - 1; i >= 0; i -= 1) {
+        const p = this.exhaust[i];
+        p.y += p.vy * dt;
+        p.r += 10 * dt;
+        p.life -= dt;
+        if (p.life <= 0) this.exhaust.splice(i, 1);
+      }
+    }
+
+    render(ctx, flicker) {
+      if (!this.initialized) return;
+      const { w, h } = this.getDimensions();
+
+      ctx.save();
+
+      // Rising/falling thruster exhaust puffs
+      for (const p of this.exhaust) {
+        const a = Math.max(0, p.life / p.maxLife) * 0.25;
+        ctx.fillStyle = `rgba(180, 228, 236, ${a.toFixed(3)})`;
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      // Soft thruster glow underneath hull
+      const glow = ctx.createRadialGradient(this.x, this.y + h, 4, this.x, this.y + h, w * 0.6);
+      glow.addColorStop(0, "rgba(92, 225, 230, 0.26)");
+      glow.addColorStop(1, "rgba(92, 225, 230, 0)");
+      ctx.fillStyle = glow;
+      ctx.beginPath();
+      ctx.ellipse(this.x, this.y + h, w * 0.6, 26, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.translate(this.x, this.y + h * 0.5);
+      ctx.rotate(this.tilt);
+
+      // Heavy steel riveted hull
+      const hullGrad = ctx.createLinearGradient(0, -h * 0.5, 0, h * 0.5);
+      hullGrad.addColorStop(0, "#434e5f");
+      hullGrad.addColorStop(0.45, "#232a34");
+      hullGrad.addColorStop(1, "#0f1318");
+      ctx.fillStyle = hullGrad;
+      ctx.strokeStyle = THEME.brassMid;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(-w * 0.5, -h * 0.5);
+      ctx.lineTo(w * 0.5, -h * 0.5);
+      ctx.lineTo(w * 0.42, h * 0.5);
+      ctx.lineTo(-w * 0.42, h * 0.5);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+
+      // Brass bumper stripe & rivets
+      ctx.fillStyle = THEME.brassDark;
+      ctx.fillRect(-w * 0.47, -2, w * 0.94, 5);
+      ctx.fillStyle = THEME.brassLight;
+      for (let rx = -w * 0.36; rx <= w * 0.36; rx += w * 0.18) {
+        ctx.beginPath();
+        ctx.arc(rx, 0.5, 1.8, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      // Twin underside vacuum thruster pods
+      for (const side of [-0.26, 0.26]) {
+        const tx = w * side;
+        ctx.fillStyle = "#141820";
+        ctx.fillRect(tx - 10, h * 0.5 - 2, 20, 7);
+        ctx.fillStyle = "#7ef2f6";
+        ctx.shadowColor = "#5ce1e6";
+        ctx.shadowBlur = 10;
+        ctx.fillRect(tx - 7, h * 0.5 + 3, 14, 3);
+        ctx.shadowBlur = 0;
+      }
+
+      // Glowing tungsten cargo tube canisters on deck
+      for (const offset of [-0.24, 0, 0.24]) {
+        const bx = w * offset;
+        ctx.fillStyle = THEME.glassFill;
+        ctx.strokeStyle = THEME.glassBorder;
+        ctx.lineWidth = 1.2;
+        ctx.beginPath();
+        ctx.roundRect(bx - 7, -h * 0.5 - 20, 14, 20, 4);
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.fillStyle = THEME.brassMid;
+        ctx.fillRect(bx - 8, -h * 0.5 - 4, 16, 4);
+
+        ctx.fillStyle = THEME.filamentAmber;
+        ctx.shadowColor = THEME.filamentOrange;
+        ctx.shadowBlur = 9 * flicker;
+        ctx.fillRect(bx - 1.5, -h * 0.5 - 16, 3, 11);
+        ctx.shadowBlur = 0;
+      }
+
+      // Brass mooring ring where the anchor chain attaches
+      ctx.strokeStyle = THEME.brassLight;
+      ctx.lineWidth = 2.6;
+      ctx.beginPath();
+      ctx.arc(-w * 0.44, -h * 0.14, 6.5, 0, Math.PI * 2);
+      ctx.stroke();
+
+      ctx.restore();
+    }
+  }
+
+  /**
    * Central tungsten-glow capstan winch mechanism with rotating gear drum,
    * glowing filament coils, pedestal, pulley sheaves, and linked anchor chains.
    */
   class CapstanMechanism {
     constructor(viewport) {
       this.viewport = viewport;
+      this.barge = new IndustrialBarge(viewport);
       this.angle = 0;
       this.targetAngle = 0;
       this.angularVel = 0;
@@ -794,6 +986,9 @@
       const targetProgress = this.steps / this.maxSteps;
       this.windProgress += (targetProgress - this.windProgress) * Math.min(1, dt * 8);
 
+      // Update heavy industrial barge physics
+      this.barge.update(dt, this.windProgress);
+
       // Decay mechanical feedback timers
       this.pawlKick = Math.max(0, this.pawlKick - dt * 5.2);
       this.flare = Math.max(0, this.flare - dt * 2.8);
@@ -830,15 +1025,8 @@
       const upperAnchorY = height * 0.065;
       const slack = 1 - this.windProgress;
 
-      // Suspended laboratory barge (pulled upward & closer to center dock as chain winds)
-      const bargeW = Math.max(108, width * 0.13);
-      const bargeH = 34;
-      const bargeBob = Math.sin(this.elapsed * 1.45) * (5 + slack * 5);
-      const bargeSway = Math.cos(this.elapsed * 0.9) * (4 + slack * 6);
-      const bargeX = width * (0.83 - this.windProgress * 0.11) + bargeSway;
-      const bargeY = height * (0.28 - this.windProgress * 0.09) + bargeBob;
-      const bargeRingX = bargeX - bargeW * 0.42;
-      const bargeRingY = bargeY + bargeH * 0.35;
+      // Connected heavy industrial barge mooring ring
+      const bargeRing = this.barge.getMooringRing();
 
       // Overhead tension chains (pull taut as windProgress increases)
       this.drawCatenaryChain(ctx, cx - radius * 0.72, cy - radius * 0.35, cx - radius * 1.35, upperAnchorY, this.chainOffset, 18 * slack);
@@ -849,14 +1037,14 @@
 
       // Main barge anchor chain: capstan -> right sheave -> barge mooring ring
       this.drawCatenaryChain(ctx, cx + radius * 0.88, cy + radius * 0.1, rightAnchorX, height * 0.56 + 15, -this.chainOffset * 0.85, 22 * slack);
-      this.drawCatenaryChain(ctx, rightAnchorX, height * 0.56 + 15, bargeRingX, bargeRingY, -this.chainOffset * 1.1, 38 * slack);
+      this.drawCatenaryChain(ctx, rightAnchorX, height * 0.56 + 15, bargeRing.x, bargeRing.y, -this.chainOffset * 1.1, 38 * slack);
 
       // Brass anchor pulley sheaves at side endpoints
       this.drawSheave(ctx, leftAnchorX, height * 0.56 + 15, 11, this.angle * 1.8);
       this.drawSheave(ctx, rightAnchorX, height * 0.56 + 15, 11, -this.angle * 1.8);
 
-      // Draw the connected laboratory barge
-      this.drawBarge(ctx, bargeX, bargeY, bargeW, bargeH, bargeRingX, bargeRingY, flicker);
+      // Draw the heavy industrial barge
+      this.barge.render(ctx, flicker);
 
       // 2. Heavy pedestal frame anchored to the laboratory floor
       ctx.fillStyle = "#12151c";
