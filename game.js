@@ -674,16 +674,121 @@
     constructor(viewport) {
       this.viewport = viewport;
       this.angle = 0;
+      this.targetAngle = 0;
+      this.angularVel = 0;
       this.chainOffset = 0;
       this.elapsed = 0;
+
+      // Ratchet winding state
+      this.steps = 0;
+      this.maxSteps = 8;
+      this.windProgress = 0;
+      this.pawlKick = 0;
+      this.flare = 0;
+      this.shake = 0;
+      this.inRange = false;
+      this.sparks = [];
     }
 
-    update(dt) {
+    getCenter() {
+      return {
+        cx: this.viewport.width * 0.5,
+        cy: this.viewport.height * 0.60,
+        radius: Math.min(this.viewport.width, this.viewport.height) * 0.145,
+      };
+    }
+
+    isPlayerInRange(player) {
+      if (!player || !player.initialized) return false;
+      const { cx, radius } = this.getCenter();
+      const floorY = this.viewport.height * CONFIG.FLOOR_Y_RATIO;
+      const distX = Math.abs(player.px - cx);
+      const nearFloor = Math.abs(player.py - floorY) < 42;
+      return nearFloor && distX < Math.max(115, radius * 1.15);
+    }
+
+    windOnce() {
+      if (this.steps >= this.maxSteps) {
+        // Already fully wound — subtle locked feedback
+        this.pawlKick = 0.5;
+        this.shake = Math.max(this.shake, 2);
+        return false;
+      }
+
+      this.steps += 1;
+      const stepAngle = (Math.PI * 2) / 8;
+      this.targetAngle += stepAngle;
+      this.angularVel += 4.2;
+      this.pawlKick = 1.0;
+      this.flare = 1.0;
+      this.shake = 5.5;
+
+      // Spawn warm tungsten ratchet sparks near the pawl
+      const { cx, cy, radius } = this.getCenter();
+      const pawlX = cx + Math.cos(-Math.PI * 0.25) * radius;
+      const pawlY = cy + Math.sin(-Math.PI * 0.25) * radius;
+      for (let i = 0; i < 10; i += 1) {
+        const a = -Math.PI * 0.6 + Math.random() * Math.PI * 1.2;
+        const speed = 70 + Math.random() * 140;
+        this.sparks.push({
+          x: pawlX,
+          y: pawlY,
+          vx: Math.cos(a) * speed,
+          vy: Math.sin(a) * speed - 40,
+          life: 0.25 + Math.random() * 0.22,
+          maxLife: 0.45,
+        });
+      }
+      return true;
+    }
+
+    getShakeOffset() {
+      if (this.shake <= 0.1) return { x: 0, y: 0 };
+      return {
+        x: (Math.random() - 0.5) * this.shake * 2,
+        y: (Math.random() - 0.5) * this.shake * 2,
+      };
+    }
+
+    update(dt, player, input) {
       this.elapsed += dt;
-      // Smooth mechanical rotation with subtle industrial torque pulse
-      const angularSpeed = 0.55 + 0.08 * Math.sin(this.elapsed * 1.1);
-      this.angle += angularSpeed * dt;
-      this.chainOffset += angularSpeed * 38 * dt;
+      this.inRange = this.isPlayerInRange(player);
+
+      if (this.inRange && input && input.consumeInteractPress()) {
+        this.windOnce();
+      } else if (input) {
+        // Clear any stray E press when away from the capstan
+        input.consumeInteractPress();
+      }
+
+      // Spring-damper rotation toward target ratchet notch
+      const diff = this.targetAngle - this.angle;
+      const prevAngle = this.angle;
+      this.angularVel += diff * 68 * dt;
+      this.angularVel *= Math.pow(0.015, dt);
+      this.angle += this.angularVel * dt;
+
+      const deltaAngle = this.angle - prevAngle;
+      this.chainOffset += deltaAngle * 46;
+
+      // Smoothly interpolate wind progress
+      const targetProgress = this.steps / this.maxSteps;
+      this.windProgress += (targetProgress - this.windProgress) * Math.min(1, dt * 8);
+
+      // Decay mechanical feedback timers
+      this.pawlKick = Math.max(0, this.pawlKick - dt * 5.2);
+      this.flare = Math.max(0, this.flare - dt * 2.8);
+      this.shake = Math.max(0, this.shake - dt * 18);
+
+      // Update ratchet sparks
+      for (let i = this.sparks.length - 1; i >= 0; i -= 1) {
+        const s = this.sparks[i];
+        s.x += s.vx * dt;
+        s.y += s.vy * dt;
+        s.vy += 420 * dt;
+        s.life -= dt;
+        if (s.life <= 0) this.sparks.splice(i, 1);
+      }
     }
 
     render(ctx) {
@@ -696,7 +801,7 @@
       const radius = Math.min(width, height) * 0.145;
       const floorY = height * CONFIG.FLOOR_Y_RATIO;
       const flicker = 0.88 + 0.12 * Math.sin(this.elapsed * 3.1) +
-        0.03 * Math.sin(this.elapsed * 12.3);
+        0.03 * Math.sin(this.elapsed * 12.3) + this.flare * 0.42;
 
       ctx.save();
 
@@ -842,6 +947,89 @@
       ctx.fill();
 
       ctx.restore();
+
+      // 8. Winding progress arc gauge around the pedestal front
+      const gaugeR = radius * 1.17;
+      ctx.save();
+      ctx.strokeStyle = "rgba(184, 137, 67, 0.22)";
+      ctx.lineWidth = 4;
+      ctx.beginPath();
+      ctx.arc(cx, cy, gaugeR, Math.PI * 0.75, Math.PI * 2.25);
+      ctx.stroke();
+
+      if (this.windProgress > 0.005) {
+        const endAngle = Math.PI * 0.75 + Math.PI * 1.5 * this.windProgress;
+        ctx.strokeStyle = this.steps >= this.maxSteps ? "#7ef2f6" : THEME.filamentAmber;
+        ctx.shadowColor = this.steps >= this.maxSteps ? "#5ce1e6" : THEME.filamentOrange;
+        ctx.shadowBlur = 10;
+        ctx.lineWidth = 4;
+        ctx.beginPath();
+        ctx.arc(cx, cy, gaugeR, Math.PI * 0.75, endAngle);
+        ctx.stroke();
+      }
+      ctx.restore();
+
+      // 9. Ratchet pawl lever on the upper-right rim
+      ctx.save();
+      const pawlBaseX = cx + radius * 1.24;
+      const pawlBaseY = cy - radius * 0.72;
+      ctx.translate(pawlBaseX, pawlBaseY);
+      ctx.rotate(-0.35 - this.pawlKick * 0.34);
+      ctx.fillStyle = THEME.brassMid;
+      ctx.strokeStyle = "#181410";
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.roundRect(-radius * 0.38, -5, radius * 0.44, 10, 3);
+      ctx.fill();
+      ctx.stroke();
+      // Pawl pivot bolt
+      ctx.fillStyle = THEME.brassLight;
+      ctx.beginPath();
+      ctx.arc(0, 0, 5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+
+      // 10. Ratchet spark particles
+      if (this.sparks.length > 0) {
+        ctx.save();
+        for (const s of this.sparks) {
+          const alpha = Math.max(0, s.life / s.maxLife);
+          ctx.fillStyle = `rgba(255, 224, 130, ${alpha.toFixed(3)})`;
+          ctx.beginPath();
+          ctx.arc(s.x, s.y, 1.5 + alpha * 1.5, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        ctx.restore();
+      }
+
+      // 11. Diegetic [E] interaction prompt when player is nearby
+      if (this.inRange) {
+        const promptY = cy - radius * 1.32 + Math.sin(this.elapsed * 4.5) * 3;
+        const pct = Math.round((this.steps / this.maxSteps) * 100);
+        const label = this.steps >= this.maxSteps
+          ? "CHAIN LOCKED (100%)"
+          : `[E] WIND CAPSTAN (${pct}%)`;
+
+        ctx.save();
+        ctx.font = 'bold 12px "Courier New", Courier, monospace';
+        const textW = ctx.measureText(label).width;
+        const boxW = textW + 22;
+        const boxH = 26;
+        ctx.fillStyle = "rgba(10, 12, 16, 0.86)";
+        ctx.strokeStyle = this.steps >= this.maxSteps ? "#5ce1e6" : THEME.filamentAmber;
+        ctx.lineWidth = 1.4;
+        ctx.beginPath();
+        ctx.roundRect(cx - boxW * 0.5, promptY - boxH * 0.5, boxW, boxH, 5);
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.fillStyle = this.steps >= this.maxSteps ? "#d6fcff" : "#fff1d0";
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText(label, cx, promptY + 0.5);
+        ctx.restore();
+      }
+
       ctx.restore();
     }
 
@@ -1117,14 +1305,18 @@
       this.keys = new Set();
       this.jumpPressed = false;
       this.jumpHeld = false;
+      this.interactPressed = false;
       this.onKeyDown = (e) => {
-        if (["ArrowLeft", "ArrowRight", "KeyA", "KeyD", "Space", "ArrowUp", "KeyW"].includes(e.code)) {
+        if (["ArrowLeft", "ArrowRight", "KeyA", "KeyD", "Space", "ArrowUp", "KeyW", "KeyE"].includes(e.code)) {
           e.preventDefault();
           if (["Space", "ArrowUp", "KeyW"].includes(e.code)) {
             if (!this.keys.has(e.code)) {
               this.jumpPressed = true;
             }
             this.jumpHeld = true;
+          }
+          if (e.code === "KeyE" && !this.keys.has("KeyE")) {
+            this.interactPressed = true;
           }
           this.keys.add(e.code);
         }
@@ -1140,6 +1332,7 @@
         this.keys.clear();
         this.jumpPressed = false;
         this.jumpHeld = false;
+        this.interactPressed = false;
       };
     }
 
@@ -1164,6 +1357,12 @@
     consumeJumpPress() {
       const pressed = this.jumpPressed;
       this.jumpPressed = false;
+      return pressed;
+    }
+
+    consumeInteractPress() {
+      const pressed = this.interactPressed;
+      this.interactPressed = false;
       return pressed;
     }
   }
@@ -1632,13 +1831,16 @@
     update(dt) {
       this.elapsed += dt;
       this.renderer.update(dt);
-      this.capstan.update(dt);
       this.platformManager.update(dt);
       this.player.update(dt, this.input, this.platformManager.getRects());
+      this.capstan.update(dt, this.player, this.input);
     }
 
     render() {
       const ctx = this.viewport.ctx;
+      const shake = this.capstan.getShakeOffset();
+      ctx.save();
+      ctx.translate(shake.x, shake.y);
       this.renderer.render(
         ctx,
         this.viewport.width,
@@ -1653,6 +1855,7 @@
         this.elapsed
       );
       this.player.render(ctx);
+      ctx.restore();
     }
 
     loop(timestamp) {
