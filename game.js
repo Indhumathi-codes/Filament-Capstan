@@ -1036,10 +1036,11 @@
     }
 
     getCenter() {
+      const xRatio = this.xRatio || 0.5;
       return {
-        cx: this.viewport.width * 0.5,
+        cx: this.viewport.width * xRatio,
         cy: this.viewport.height * 0.60,
-        radius: Math.min(this.viewport.width, this.viewport.height) * 0.145,
+        radius: Math.min(this.viewport.width, this.viewport.height) * (this.scale || 0.145),
       };
     }
 
@@ -2756,6 +2757,10 @@
       this.renderer = new LabRenderer();
       this.currents = new CurrentSystem(this.viewport);
       this.capstan = new CapstanMechanism(this.viewport);
+      this.leftCapstan = new CapstanMechanism(this.viewport);
+      this.leftCapstan.xRatio = 0.22;
+      this.leftCapstan.scale = 0.105;
+      this.leftCapstan.maxSteps = 8;
       this.platformManager = new PlatformManager(this.viewport);
       this.barriers = new BarrierSystem(this.viewport);
       this.hud = new LabHUD();
@@ -2863,13 +2868,15 @@
 
     resetLevel() {
       this.levelCompleted = false;
-      this.capstan.steps = 0;
-      this.capstan.targetAngle = 0;
-      this.capstan.angle = 0;
-      this.capstan.angularVel = 0;
-      this.capstan.windProgress = 0;
-      this.capstan.chainOffset = 0;
-      this.capstan.sparks = [];
+      for (const c of [this.capstan, this.leftCapstan]) {
+        c.steps = 0;
+        c.targetAngle = 0;
+        c.angle = 0;
+        c.angularVel = 0;
+        c.windProgress = 0;
+        c.chainOffset = 0;
+        c.sparks = [];
+      }
       this.player.px = this.viewport.width * 0.22;
       this.player.py = this.viewport.height * CONFIG.FLOOR_Y_RATIO;
       this.player.vx = 0;
@@ -2903,12 +2910,20 @@
           this.barriers.getActiveBarrierRects()
         );
         this.capstan.update(dt, this.player, this.input, this.currents.getForce());
-        if (this.capstan.steps >= this.capstan.maxSteps && this.capstan.windProgress > 0.96) {
+        if (this.level >= 2) {
+          this.leftCapstan.update(dt, this.player, this.input, -this.currents.getForce() * 0.85);
+        }
+        const rightDone = this.capstan.steps >= this.capstan.maxSteps && this.capstan.windProgress > 0.96;
+        const leftDone = this.level < 2 || (this.leftCapstan.steps >= this.leftCapstan.maxSteps && this.leftCapstan.windProgress > 0.96);
+        if (rightDone && leftDone) {
           this.showLevelComplete();
         }
       } else {
         this.player.syncToViewport();
         this.capstan.update(dt, null, null, this.currents.getForce());
+        if (this.level >= 2) {
+          this.leftCapstan.update(dt, null, null, -this.currents.getForce() * 0.85);
+        }
       }
     }
 
@@ -2926,6 +2941,9 @@
       );
       this.currents.render(ctx, this.viewport.width, this.viewport.height);
       this.capstan.render(ctx);
+      if (this.level >= 2) {
+        this.leftCapstan.render(ctx);
+      }
       this.platformManager.render(
         ctx,
         this.viewport.width,
