@@ -2368,6 +2368,7 @@
       this.hud = new LabHUD();
       this.input = new InputManager();
       this.player = new Player(this.viewport);
+      this.started = false;
       this.running = false;
       this.rafId = null;
       this.lastTimestamp = 0;
@@ -2375,11 +2376,31 @@
       this.loop = this.loop.bind(this);
     }
 
+    beginGameplay() {
+      if (this.started) return;
+      this.started = true;
+      const overlay = document.getElementById("start-overlay");
+      if (overlay) {
+        overlay.classList.add("is-hidden");
+      }
+    }
+
     start() {
       if (this.running) return;
       this.viewport.init();
       this.platformManager.update(0);
       this.input.init();
+
+      const startBtn = document.getElementById("start-btn");
+      if (startBtn) {
+        startBtn.addEventListener("click", () => this.beginGameplay(), { once: true });
+      }
+      window.addEventListener("keydown", (e) => {
+        if (!this.started && e.code === "Enter") {
+          this.beginGameplay();
+        }
+      });
+
       this.running = true;
       this.lastTimestamp = performance.now();
       this.rafId = requestAnimationFrame(this.loop);
@@ -2401,8 +2422,13 @@
       this.renderer.update(dt);
       this.currents.update(dt);
       this.platformManager.update(dt);
-      this.player.update(dt, this.input, this.platformManager.getRects());
-      this.capstan.update(dt, this.player, this.input, this.currents.getForce());
+      if (this.started) {
+        this.player.update(dt, this.input, this.platformManager.getRects());
+        this.capstan.update(dt, this.player, this.input, this.currents.getForce());
+      } else {
+        this.player.syncToViewport();
+        this.capstan.update(dt, null, null, this.currents.getForce());
+      }
     }
 
     render() {
@@ -2427,13 +2453,15 @@
       this.player.render(ctx);
       ctx.restore();
 
-      // Screen-space industrial HUD (unaffected by micro-shake)
-      this.hud.render(ctx, this.viewport.width, this.viewport.height, {
-        player: this.player,
-        capstan: this.capstan,
-        currents: this.currents,
-        elapsed: this.elapsed,
-      });
+      // Screen-space industrial HUD (shown once gameplay begins)
+      if (this.started) {
+        this.hud.render(ctx, this.viewport.width, this.viewport.height, {
+          player: this.player,
+          capstan: this.capstan,
+          currents: this.currents,
+          elapsed: this.elapsed,
+        });
+      }
     }
 
     loop(timestamp) {
