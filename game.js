@@ -742,6 +742,19 @@
       return true;
     }
 
+    releaseOnce() {
+      if (this.steps <= 0) {
+        return false;
+      }
+      this.steps -= 1;
+      const stepAngle = (Math.PI * 2) / 8;
+      this.targetAngle -= stepAngle;
+      this.angularVel -= 3.2;
+      this.pawlKick = 0.7;
+      this.shake = Math.max(this.shake, 2.5);
+      return true;
+    }
+
     getShakeOffset() {
       if (this.shake <= 0.1) return { x: 0, y: 0 };
       return {
@@ -754,11 +767,17 @@
       this.elapsed += dt;
       this.inRange = this.isPlayerInRange(player);
 
-      if (this.inRange && input && input.consumeInteractPress()) {
-        this.windOnce();
+      if (this.inRange && input) {
+        if (input.consumeInteractPress()) {
+          this.windOnce();
+        }
+        if (input.consumeReleasePress()) {
+          this.releaseOnce();
+        }
       } else if (input) {
-        // Clear any stray E press when away from the capstan
+        // Clear any stray E/Q press when away from the capstan
         input.consumeInteractPress();
+        input.consumeReleasePress();
       }
 
       // Spring-damper rotation toward target ratchet notch
@@ -805,22 +824,39 @@
 
       ctx.save();
 
-      // 1. Linked anchor chains extending from the capstan drum to anchor points
+      // 1. Barge anchor point & linked catenary chains connected to capstan
       const leftAnchorX = width * 0.18;
       const rightAnchorX = width * 0.82;
       const upperAnchorY = height * 0.065;
+      const slack = 1 - this.windProgress;
 
-      // Overhead tension chains
-      this.drawChain(ctx, cx - radius * 0.72, cy - radius * 0.35, cx - radius * 1.35, upperAnchorY, this.chainOffset);
-      this.drawChain(ctx, cx + radius * 0.72, cy - radius * 0.35, cx + radius * 1.35, upperAnchorY, -this.chainOffset);
+      // Suspended laboratory barge (pulled upward & closer to center dock as chain winds)
+      const bargeW = Math.max(108, width * 0.13);
+      const bargeH = 34;
+      const bargeBob = Math.sin(this.elapsed * 1.45) * (5 + slack * 5);
+      const bargeSway = Math.cos(this.elapsed * 0.9) * (4 + slack * 6);
+      const bargeX = width * (0.83 - this.windProgress * 0.11) + bargeSway;
+      const bargeY = height * (0.28 - this.windProgress * 0.09) + bargeBob;
+      const bargeRingX = bargeX - bargeW * 0.42;
+      const bargeRingY = bargeY + bargeH * 0.35;
 
-      // Lateral control chains running to side catwalk sheaves
-      this.drawChain(ctx, cx - radius * 0.88, cy + radius * 0.1, leftAnchorX, height * 0.56 + 15, this.chainOffset * 0.85);
-      this.drawChain(ctx, cx + radius * 0.88, cy + radius * 0.1, rightAnchorX, height * 0.56 + 15, -this.chainOffset * 0.85);
+      // Overhead tension chains (pull taut as windProgress increases)
+      this.drawCatenaryChain(ctx, cx - radius * 0.72, cy - radius * 0.35, cx - radius * 1.35, upperAnchorY, this.chainOffset, 18 * slack);
+      this.drawCatenaryChain(ctx, cx + radius * 0.72, cy - radius * 0.35, cx + radius * 1.35, upperAnchorY, -this.chainOffset, 18 * slack);
+
+      // Lateral control chain to left catwalk sheave
+      this.drawCatenaryChain(ctx, cx - radius * 0.88, cy + radius * 0.1, leftAnchorX, height * 0.56 + 15, this.chainOffset * 0.85, 24 * slack);
+
+      // Main barge anchor chain: capstan -> right sheave -> barge mooring ring
+      this.drawCatenaryChain(ctx, cx + radius * 0.88, cy + radius * 0.1, rightAnchorX, height * 0.56 + 15, -this.chainOffset * 0.85, 22 * slack);
+      this.drawCatenaryChain(ctx, rightAnchorX, height * 0.56 + 15, bargeRingX, bargeRingY, -this.chainOffset * 1.1, 38 * slack);
 
       // Brass anchor pulley sheaves at side endpoints
       this.drawSheave(ctx, leftAnchorX, height * 0.56 + 15, 11, this.angle * 1.8);
       this.drawSheave(ctx, rightAnchorX, height * 0.56 + 15, 11, -this.angle * 1.8);
+
+      // Draw the connected laboratory barge
+      this.drawBarge(ctx, bargeX, bargeY, bargeW, bargeH, bargeRingX, bargeRingY, flicker);
 
       // 2. Heavy pedestal frame anchored to the laboratory floor
       ctx.fillStyle = "#12151c";
@@ -1007,8 +1043,10 @@
         const promptY = cy - radius * 1.32 + Math.sin(this.elapsed * 4.5) * 3;
         const pct = Math.round((this.steps / this.maxSteps) * 100);
         const label = this.steps >= this.maxSteps
-          ? "CHAIN LOCKED (100%)"
-          : `[E] WIND CAPSTAN (${pct}%)`;
+          ? "[Q] RELEASE CHAIN (100%)"
+          : this.steps > 0
+            ? `[E] WIND  [Q] RELEASE (${pct}%)`
+            : `[E] WIND CAPSTAN (${pct}%)`;
 
         ctx.save();
         ctx.font = 'bold 12px "Courier New", Courier, monospace';
@@ -1033,41 +1071,123 @@
       ctx.restore();
     }
 
-    drawChain(ctx, x1, y1, x2, y2, scrollOffset) {
-      const dx = x2 - x1;
-      const dy = y2 - y1;
-      const dist = Math.hypot(dx, dy);
-      if (dist < 4) return;
-      const angle = Math.atan2(dy, dx);
+    drawCatenaryChain(ctx, x1, y1, x2, y2, scrollOffset, sag) {
+      const mx = (x1 + x2) * 0.5;
+      const my = (y1 + y2) * 0.5 + sag;
+
+      // Estimate curve length with 12 linear segments
+      const samples = 16;
+      const points = [];
+      let totalLen = 0;
+      for (let i = 0; i <= samples; i += 1) {
+        const t = i / samples;
+        const omt = 1 - t;
+        const px = omt * omt * x1 + 2 * omt * t * mx + t * t * x2;
+        const py = omt * omt * y1 + 2 * omt * t * my + t * t * y2;
+        if (i > 0) {
+          totalLen += Math.hypot(px - points[i - 1].x, py - points[i - 1].y);
+        }
+        points.push({ x: px, y: py, len: totalLen });
+      }
+      if (totalLen < 4) return;
+
+      ctx.save();
+      // Subtle dark backing line for visual weight
+      ctx.strokeStyle = "rgba(0, 0, 0, 0.48)";
+      ctx.lineWidth = 6;
+      ctx.beginPath();
+      ctx.moveTo(x1, y1);
+      ctx.quadraticCurveTo(mx, my, x2, y2);
+      ctx.stroke();
+
       const linkSpacing = 14;
       const offset = ((scrollOffset % linkSpacing) + linkSpacing) % linkSpacing;
 
-      ctx.save();
-      ctx.translate(x1, y1);
-      ctx.rotate(angle);
+      let segIdx = 0;
+      for (let d = offset; d < totalLen; d += linkSpacing) {
+        while (segIdx < points.length - 2 && points[segIdx + 1].len < d) {
+          segIdx += 1;
+        }
+        const a = points[segIdx];
+        const b = points[segIdx + 1];
+        const segLen = Math.max(0.0001, b.len - a.len);
+        const f = Math.min(1, Math.max(0, (d - a.len) / segLen));
+        const lx = a.x + (b.x - a.x) * f;
+        const ly = a.y + (b.y - a.y) * f;
+        const ang = Math.atan2(b.y - a.y, b.x - a.x);
+        const isEven = Math.round((d - offset) / linkSpacing) % 2 === 0;
 
-      // Subtle dark chain shadow line
-      ctx.strokeStyle = "rgba(0, 0, 0, 0.5)";
-      ctx.lineWidth = 6;
-      ctx.beginPath();
-      ctx.moveTo(0, 0);
-      ctx.lineTo(dist, 0);
-      ctx.stroke();
-
-      // Alternating heavy brass/iron chain links
-      for (let d = offset; d < dist; d += linkSpacing) {
-        const isEven = Math.floor((d - offset) / linkSpacing) % 2 === 0;
-        ctx.strokeStyle = isEven ? "#9c7134" : "#5e431f";
+        ctx.save();
+        ctx.translate(lx, ly);
+        ctx.rotate(ang);
+        ctx.strokeStyle = isEven ? "#b88943" : "#5e431f";
         ctx.lineWidth = isEven ? 2.4 : 2;
         ctx.beginPath();
         if (isEven) {
-          ctx.ellipse(d, 0, 6.5, 3.4, 0, 0, Math.PI * 2);
+          ctx.ellipse(0, 0, 6.2, 3.3, 0, 0, Math.PI * 2);
         } else {
-          ctx.moveTo(d - 5, 0);
-          ctx.lineTo(d + 5, 0);
+          ctx.moveTo(-5, 0);
+          ctx.lineTo(5, 0);
         }
         ctx.stroke();
+        ctx.restore();
       }
+      ctx.restore();
+    }
+
+    drawBarge(ctx, x, y, w, h, ringX, ringY, flicker) {
+      ctx.save();
+
+      // Subtle thruster glow underneath the barge
+      const glow = ctx.createRadialGradient(x, y + h, 4, x, y + h, w * 0.55);
+      glow.addColorStop(0, "rgba(92, 225, 230, 0.24)");
+      glow.addColorStop(1, "rgba(92, 225, 230, 0)");
+      ctx.fillStyle = glow;
+      ctx.beginPath();
+      ctx.ellipse(x, y + h, w * 0.55, 24, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Barge steel hull
+      const hullGrad = ctx.createLinearGradient(0, y, 0, y + h);
+      hullGrad.addColorStop(0, "#3b4554");
+      hullGrad.addColorStop(0.5, "#1f252e");
+      hullGrad.addColorStop(1, "#0f1318");
+      ctx.fillStyle = hullGrad;
+      ctx.strokeStyle = THEME.brassMid;
+      ctx.lineWidth = 1.8;
+      ctx.beginPath();
+      ctx.moveTo(x - w * 0.5, y);
+      ctx.lineTo(x + w * 0.5, y);
+      ctx.lineTo(x + w * 0.4, y + h);
+      ctx.lineTo(x - w * 0.4, y + h);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+
+      // Glowing tungsten cargo bulb canisters on top of the barge
+      for (const offset of [-0.22, 0, 0.22]) {
+        const bx = x + w * offset;
+        ctx.fillStyle = THEME.glassFill;
+        ctx.strokeStyle = THEME.glassBorder;
+        ctx.lineWidth = 1.2;
+        ctx.beginPath();
+        ctx.roundRect(bx - 6, y - 16, 12, 16, 4);
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.fillStyle = THEME.filamentAmber;
+        ctx.shadowColor = THEME.filamentOrange;
+        ctx.shadowBlur = 8 * flicker;
+        ctx.fillRect(bx - 1.5, y - 12, 3, 9);
+        ctx.shadowBlur = 0;
+      }
+
+      // Brass mooring ring where the anchor chain attaches
+      ctx.strokeStyle = THEME.brassLight;
+      ctx.lineWidth = 2.4;
+      ctx.beginPath();
+      ctx.arc(ringX, ringY, 6, 0, Math.PI * 2);
+      ctx.stroke();
 
       ctx.restore();
     }
@@ -1306,8 +1426,9 @@
       this.jumpPressed = false;
       this.jumpHeld = false;
       this.interactPressed = false;
+      this.releasePressed = false;
       this.onKeyDown = (e) => {
-        if (["ArrowLeft", "ArrowRight", "KeyA", "KeyD", "Space", "ArrowUp", "KeyW", "KeyE"].includes(e.code)) {
+        if (["ArrowLeft", "ArrowRight", "KeyA", "KeyD", "Space", "ArrowUp", "KeyW", "KeyE", "KeyQ"].includes(e.code)) {
           e.preventDefault();
           if (["Space", "ArrowUp", "KeyW"].includes(e.code)) {
             if (!this.keys.has(e.code)) {
@@ -1317,6 +1438,9 @@
           }
           if (e.code === "KeyE" && !this.keys.has("KeyE")) {
             this.interactPressed = true;
+          }
+          if (e.code === "KeyQ" && !this.keys.has("KeyQ")) {
+            this.releasePressed = true;
           }
           this.keys.add(e.code);
         }
@@ -1333,6 +1457,7 @@
         this.jumpPressed = false;
         this.jumpHeld = false;
         this.interactPressed = false;
+        this.releasePressed = false;
       };
     }
 
@@ -1363,6 +1488,12 @@
     consumeInteractPress() {
       const pressed = this.interactPressed;
       this.interactPressed = false;
+      return pressed;
+    }
+
+    consumeReleasePress() {
+      const pressed = this.releasePressed;
+      this.releasePressed = false;
       return pressed;
     }
   }
