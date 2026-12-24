@@ -54,6 +54,27 @@
         <button id="start-btn" class="start-btn" type="button">START GAME</button>
       </div>
     </section>
+
+    <!-- Level Complete Success Overlay -->
+    <section id="level-complete-overlay" class="start-overlay is-hidden" aria-label="Level Complete">
+      <div class="start-card" style="max-width: 460px; text-align: center;">
+        <div class="start-header">
+          <span id="complete-eyebrow" class="start-eyebrow" style="color: #7ef2f6;">SECTOR 01 CLEARED</span>
+          <h2 id="complete-title" class="start-title">BARGE DOCKED!</h2>
+          <p id="complete-message" class="start-subtitle">
+            You operated the tungsten capstan and hauled the heavy industrial barge safely into its berth.
+          </p>
+        </div>
+
+        <div class="tip-banner" style="margin-bottom: 20px;">
+          <strong>TIME:</strong> <span id="complete-time">00:00</span>
+          &nbsp;&middot;&nbsp;
+          <strong>NEXT:</strong> <span id="complete-next">SECTOR 02 — SHIFTING CURRENTS</span>
+        </div>
+
+        <button id="continue-btn" class="start-btn" type="button">CONTINUE TO LEVEL 2</button>
+      </div>
+    </section>
   </main>
 
   <script src="game.js"></script>

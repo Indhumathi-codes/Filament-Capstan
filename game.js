@@ -688,13 +688,34 @@
       }));
     }
 
-    update(dt) {
+    update(dt, level = 1) {
       this.elapsed += dt;
-      // Level 1 (Starter Stage): keep currents calm and beginner-friendly
-      this.targetStrength = Math.sin(this.elapsed * 0.45) * 0.14;
-      this.stateLabel = Math.abs(this.strength) < 0.08
-        ? "CALM"
-        : (this.strength > 0 ? "LIGHT ►" : "◄ LIGHT");
+      if (level <= 1) {
+        // Level 1 (Starter Stage): calm, beginner-friendly currents
+        this.targetStrength = Math.sin(this.elapsed * 0.45) * 0.14;
+        this.stateLabel = Math.abs(this.strength) < 0.08
+          ? "CALM"
+          : (this.strength > 0 ? "LIGHT ►" : "◄ LIGHT");
+      } else {
+        // Level 2+: stronger shifting vacuum currents
+        this.changeTimer -= dt;
+        if (this.changeTimer <= 0) {
+          const cycle = Math.floor(this.elapsed / 5.5) % 4;
+          if (cycle === 0) {
+            this.targetStrength = 0.0;
+            this.stateLabel = "CALM";
+            this.changeTimer = 4.0;
+          } else if (cycle === 1 || cycle === 3) {
+            this.targetStrength = 0.85;
+            this.stateLabel = "HEADWIND ►";
+            this.changeTimer = 5.5;
+          } else {
+            this.targetStrength = -0.6;
+            this.stateLabel = "◄ TAILWIND";
+            this.changeTimer = 4.5;
+          }
+        }
+      }
 
       // Smoothly ramp current strength
       this.strength += (this.targetStrength - this.strength) * Math.min(1, dt * 1.4);
@@ -2252,7 +2273,7 @@
    */
   class LabHUD {
     render(ctx, width, height, state) {
-      const { player, capstan, currents, elapsed, levelComplete } = state;
+      const { player, capstan, currents, elapsed, levelComplete, level } = state;
       const pad = 16;
       const panelH = 52;
       const panelY = 44; // Sit cleanly below the subtle top-left nameplate
@@ -2268,7 +2289,11 @@
       ctx.fillStyle = "rgba(212, 164, 90, 0.9)";
       ctx.textAlign = "left";
       ctx.textBaseline = "top";
-      ctx.fillText("SECTOR 01  ·  VACUUM BAY", pad + 10, panelY + 8);
+      ctx.fillText(
+        level === 1 ? "SECTOR 01  ·  VACUUM BAY" : `SECTOR 0${level}  ·  CURRENT BAY`,
+        pad + 10,
+        panelY + 8
+      );
 
       const pStatus = capstan.inRange
         ? "AT CAPSTAN"
@@ -2462,6 +2487,8 @@
       this.input = new InputManager();
       this.player = new Player(this.viewport);
       this.started = false;
+      this.level = 1;
+      this.levelCompleted = false;
       this.running = false;
       this.rafId = null;
       this.lastTimestamp = 0;
@@ -2478,6 +2505,51 @@
       }
     }
 
+    showLevelComplete() {
+      if (this.levelCompleted) return;
+      this.levelCompleted = true;
+
+      const overlay = document.getElementById("level-complete-overlay");
+      const eyebrow = document.getElementById("complete-eyebrow");
+      const title = document.getElementById("complete-title");
+      const msg = document.getElementById("complete-message");
+      const timeEl = document.getElementById("complete-time");
+      const nextEl = document.getElementById("complete-next");
+      const btn = document.getElementById("continue-btn");
+
+      const mins = Math.floor(this.elapsed / 60).toString().padStart(2, "0");
+      const secs = Math.floor(this.elapsed % 60).toString().padStart(2, "0");
+
+      if (eyebrow) eyebrow.textContent = `SECTOR 0${this.level} CLEARED`;
+      if (title) title.textContent = "BARGE DOCKED!";
+      if (msg) {
+        msg.textContent = this.level === 1
+          ? "You operated the tungsten capstan and hauled the heavy industrial barge safely into its berth."
+          : "You overcame the shifting vacuum currents and moored the heavy barge!";
+      }
+      if (timeEl) timeEl.textContent = `${mins}:${secs}`;
+      if (nextEl) {
+        nextEl.textContent = this.level === 1
+          ? "SECTOR 02 — SHIFTING CURRENTS"
+          : "REPLAY SECTOR 02";
+      }
+      if (btn) {
+        btn.textContent = this.level === 1 ? "CONTINUE TO LEVEL 2" : "REPLAY LEVEL 2";
+      }
+      if (overlay) overlay.classList.remove("is-hidden");
+    }
+
+    advanceLevel() {
+      const overlay = document.getElementById("level-complete-overlay");
+      if (overlay) overlay.classList.add("is-hidden");
+
+      if (this.level === 1) {
+        this.level = 2;
+      }
+      this.capstan.maxSteps = this.level === 1 ? 8 : 10;
+      this.resetLevel();
+    }
+
     start() {
       if (this.running) return;
       this.viewport.init();
@@ -2488,9 +2560,15 @@
       if (startBtn) {
         startBtn.addEventListener("click", () => this.beginGameplay(), { once: true });
       }
+      const continueBtn = document.getElementById("continue-btn");
+      if (continueBtn) {
+        continueBtn.addEventListener("click", () => this.advanceLevel());
+      }
       window.addEventListener("keydown", (e) => {
         if (!this.started && e.code === "Enter") {
           this.beginGameplay();
+        } else if (this.started && this.levelCompleted && e.code === "Enter") {
+          this.advanceLevel();
         } else if (this.started && e.code === "KeyR") {
           this.resetLevel();
         }
@@ -2502,6 +2580,7 @@
     }
 
     resetLevel() {
+      this.levelCompleted = false;
       this.capstan.steps = 0;
       this.capstan.targetAngle = 0;
       this.capstan.angle = 0;
@@ -2509,7 +2588,7 @@
       this.capstan.windProgress = 0;
       this.capstan.chainOffset = 0;
       this.capstan.sparks = [];
-      this.player.px = this.viewport.width * 0.25;
+      this.player.px = this.viewport.width * 0.22;
       this.player.py = this.viewport.height * CONFIG.FLOOR_Y_RATIO;
       this.player.vx = 0;
       this.player.vy = 0;
@@ -2531,11 +2610,14 @@
     update(dt) {
       this.elapsed += dt;
       this.renderer.update(dt);
-      this.currents.update(dt);
+      this.currents.update(dt, this.level);
       this.platformManager.update(dt);
-      if (this.started) {
+      if (this.started && !this.levelCompleted) {
         this.player.update(dt, this.input, this.platformManager.getRects());
         this.capstan.update(dt, this.player, this.input, this.currents.getForce());
+        if (this.capstan.steps >= this.capstan.maxSteps && this.capstan.windProgress > 0.96) {
+          this.showLevelComplete();
+        }
       } else {
         this.player.syncToViewport();
         this.capstan.update(dt, null, null, this.currents.getForce());
@@ -2571,7 +2653,8 @@
           capstan: this.capstan,
           currents: this.currents,
           elapsed: this.elapsed,
-          levelComplete: this.capstan.steps >= this.capstan.maxSteps,
+          level: this.level,
+          levelComplete: this.levelCompleted,
         });
       }
     }
