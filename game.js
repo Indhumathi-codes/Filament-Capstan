@@ -1105,6 +1105,21 @@
       }
     }
 
+    getActiveBarrierRects() {
+      const width = this.viewport.width;
+      const height = this.viewport.height;
+      const floorY = height * CONFIG.FLOOR_Y_RATIO;
+      const topY = floorY - Math.max(96, height * 0.16);
+      const rects = [];
+      for (const b of this.barriers) {
+        if (b.state === "ACTIVE") {
+          const x = width * b.xRatio;
+          rects.push({ x: x - 6, y: topY, w: 12, h: floorY - topY, id: b.id, hex: b.hex });
+        }
+      }
+      return rects;
+    }
+
     render(ctx) {
       const width = this.viewport.width;
       const height = this.viewport.height;
@@ -1880,7 +1895,8 @@
       }
     }
 
-    update(dt, input, platforms) {
+    update(dt, input, platforms, activeBarriers = []) {
+      this.extraBlockers = activeBarriers;
       this.syncToViewport();
 
       const axis = input.getHorizontalAxis();
@@ -1965,7 +1981,7 @@
         this.vx = 0;
       }
 
-      for (const plat of platforms) {
+      for (const plat of [...platforms, ...this.extraBlockers]) {
         if (plat.main) continue;
         const playerTop = this.py - this.height;
         const playerBottom = this.py;
@@ -2025,6 +2041,21 @@
       } else {
         this.walkCycle *= Math.pow(0.08, dt);
       }
+    }
+
+    getActiveBarrierRects() {
+      const width = this.viewport.width;
+      const height = this.viewport.height;
+      const floorY = height * CONFIG.FLOOR_Y_RATIO;
+      const topY = floorY - Math.max(96, height * 0.16);
+      const rects = [];
+      for (const b of this.barriers) {
+        if (b.state === "ACTIVE") {
+          const x = width * b.xRatio;
+          rects.push({ x: x - 6, y: topY, w: 12, h: floorY - topY, id: b.id, hex: b.hex });
+        }
+      }
+      return rects;
     }
 
     render(ctx) {
@@ -2503,6 +2534,21 @@
       }
     }
 
+    getActiveBarrierRects() {
+      const width = this.viewport.width;
+      const height = this.viewport.height;
+      const floorY = height * CONFIG.FLOOR_Y_RATIO;
+      const topY = floorY - Math.max(96, height * 0.16);
+      const rects = [];
+      for (const b of this.barriers) {
+        if (b.state === "ACTIVE") {
+          const x = width * b.xRatio;
+          rects.push({ x: x - 6, y: topY, w: 12, h: floorY - topY, id: b.id, hex: b.hex });
+        }
+      }
+      return rects;
+    }
+
     render(ctx) {
       const width = this.viewport.width;
       const height = this.viewport.height;
@@ -2575,11 +2621,44 @@
         ctx.font = 'bold 9px "Courier New", Courier, monospace';
         ctx.textAlign = "center";
         ctx.textBaseline = "bottom";
-        ctx.fillStyle = b.state === "OPEN" ? `rgba(${b.color}, 0.45)` : b.hex;
-        ctx.fillText(b.state, x, topY - 12);
+        ctx.fillStyle = b.state === "OPEN" ? `rgba(${b.color}, 0.72)` : b.hex;
+        const badgeText = b.state === "OPEN" ? "SAFE" : (b.state === "WARNING" ? "WAIT" : "BLOCKED");
+        ctx.fillText(badgeText, x, topY - 12);
 
         ctx.restore();
       }
+
+      // Compact bottom-right barrier phase timing strip
+      const stripW = 196;
+      const stripH = 26;
+      const sx = width - stripW - 18;
+      const sy = height - stripH - 12;
+      ctx.save();
+      ctx.fillStyle = "rgba(8, 10, 14, 0.76)";
+      ctx.strokeStyle = "rgba(184, 137, 67, 0.3)";
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.roundRect(sx, sy, stripW, stripH, 4);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.font = 'bold 9px "Courier New", Courier, monospace';
+      ctx.textBaseline = "middle";
+      const cellW = stripW / 3;
+      this.barriers.forEach((b, idx) => {
+        const cx = sx + idx * cellW + cellW * 0.5;
+        const dotColor = b.state === "OPEN" ? `rgba(${b.color}, 0.35)` : b.hex;
+        ctx.fillStyle = dotColor;
+        ctx.beginPath();
+        ctx.arc(cx - 20, sy + stripH * 0.5, 4, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.fillStyle = b.state === "OPEN" ? "#d6fcff" : (b.state === "WARNING" ? "#ffe0a8" : b.hex);
+        ctx.textAlign = "left";
+        const shortState = b.state === "OPEN" ? "OPEN" : (b.state === "WARNING" ? "WARN" : "LOCK");
+        ctx.fillText(shortState, cx - 12, sy + stripH * 0.5 + 0.5);
+      });
+      ctx.restore();
     }
   }
 
@@ -2725,7 +2804,12 @@
       this.platformManager.update(dt);
       this.barriers.update(dt);
       if (this.started && !this.levelCompleted) {
-        this.player.update(dt, this.input, this.platformManager.getRects());
+        this.player.update(
+          dt,
+          this.input,
+          this.platformManager.getRects(),
+          this.barriers.getActiveBarrierRects()
+        );
         this.capstan.update(dt, this.player, this.input, this.currents.getForce());
         if (this.capstan.steps >= this.capstan.maxSteps && this.capstan.windProgress > 0.96) {
           this.showLevelComplete();
