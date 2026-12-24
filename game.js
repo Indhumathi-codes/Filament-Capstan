@@ -11,6 +11,15 @@
     GRID_SPACING: 64,
     MAJOR_GRID_EVERY: 4,
     DUST_COUNT: 52,
+    FLOOR_Y_RATIO: 0.84,
+    PLAYER: Object.freeze({
+      WIDTH: 34,
+      HEIGHT: 62,
+      MAX_SPEED: 290,
+      ACCEL: 2200,
+      FRICTION: 1900,
+      EDGE_PADDING: 28,
+    }),
   });
 
   const THEME = Object.freeze({
@@ -628,12 +637,354 @@
   }
 
   /**
-   * Main engine managing the animation loop and future subsystems.
+   * Tracks keyboard input for smooth horizontal movement.
+   */
+  class InputManager {
+    constructor() {
+      this.keys = new Set();
+      this.onKeyDown = (e) => {
+        if (["ArrowLeft", "ArrowRight", "KeyA", "KeyD"].includes(e.code)) {
+          e.preventDefault();
+          this.keys.add(e.code);
+        }
+      };
+      this.onKeyUp = (e) => {
+        this.keys.delete(e.code);
+      };
+      this.onBlur = () => {
+        this.keys.clear();
+      };
+    }
+
+    init() {
+      window.addEventListener("keydown", this.onKeyDown);
+      window.addEventListener("keyup", this.onKeyUp);
+      window.addEventListener("blur", this.onBlur);
+    }
+
+    destroy() {
+      window.removeEventListener("keydown", this.onKeyDown);
+      window.removeEventListener("keyup", this.onKeyUp);
+      window.removeEventListener("blur", this.onBlur);
+    }
+
+    getHorizontalAxis() {
+      const left = this.keys.has("ArrowLeft") || this.keys.has("KeyA") ? 1 : 0;
+      const right = this.keys.has("ArrowRight") || this.keys.has("KeyD") ? 1 : 0;
+      return right - left;
+    }
+  }
+
+  /**
+   * Playable industrial explorer character with smooth movement,
+   * idle breathing animation, and articulated walking cycle.
+   */
+  class Player {
+    constructor(viewport) {
+      this.viewport = viewport;
+      this.width = CONFIG.PLAYER.WIDTH;
+      this.height = CONFIG.PLAYER.HEIGHT;
+      this.x = 0.5; // Normalized initial placement until first resize
+      this.px = 0;
+      this.vx = 0;
+      this.facing = 1; // 1 = right, -1 = left
+      this.walkCycle = 0;
+      this.idleTime = 0;
+      this.initialized = false;
+    }
+
+    syncToViewport() {
+      if (!this.initialized && this.viewport.width > 0) {
+        this.px = this.viewport.width * 0.5;
+        this.initialized = true;
+      } else {
+        const minX = CONFIG.PLAYER.EDGE_PADDING;
+        const maxX = Math.max(minX, this.viewport.width - CONFIG.PLAYER.EDGE_PADDING);
+        this.px = Math.min(Math.max(this.px, minX), maxX);
+      }
+    }
+
+    update(dt, input) {
+      this.syncToViewport();
+
+      const axis = input.getHorizontalAxis();
+      const { MAX_SPEED, ACCEL, FRICTION, EDGE_PADDING } = CONFIG.PLAYER;
+
+      if (axis !== 0) {
+        this.vx += axis * ACCEL * dt;
+        this.vx = Math.max(-MAX_SPEED, Math.min(MAX_SPEED, this.vx));
+        this.facing = axis;
+      } else {
+        const drop = FRICTION * dt;
+        if (Math.abs(this.vx) <= drop) {
+          this.vx = 0;
+        } else {
+          this.vx -= Math.sign(this.vx) * drop;
+        }
+      }
+
+      this.px += this.vx * dt;
+
+      const minX = EDGE_PADDING;
+      const maxX = Math.max(minX, this.viewport.width - EDGE_PADDING);
+      if (this.px < minX) {
+        this.px = minX;
+        this.vx = 0;
+      } else if (this.px > maxX) {
+        this.px = maxX;
+        this.vx = 0;
+      }
+
+      const speedRatio = Math.abs(this.vx) / MAX_SPEED;
+      this.idleTime += dt;
+      if (speedRatio > 0.05) {
+        this.walkCycle += dt * (4.5 + speedRatio * 7.5);
+      } else {
+        // Gently settle stride toward neutral
+        this.walkCycle *= Math.pow(0.08, dt);
+      }
+    }
+
+    render(ctx) {
+      this.syncToViewport();
+      const groundY = this.viewport.height * CONFIG.FLOOR_Y_RATIO;
+      const speedRatio = Math.min(1, Math.abs(this.vx) / CONFIG.PLAYER.MAX_SPEED);
+      const isMoving = speedRatio > 0.05;
+
+      // Animation parameters
+      const walkSin = Math.sin(this.walkCycle);
+      const bobY = isMoving
+        ? Math.abs(Math.sin(this.walkCycle)) * -3.5 * speedRatio
+        : Math.sin(this.idleTime * 2.4) * 1.6;
+      const legSwing = isMoving ? walkSin * 11 * speedRatio : 0;
+      const armSwing = isMoving ? -walkSin * 9 * speedRatio : Math.sin(this.idleTime * 2.4) * 1.2;
+      const lean = this.vx / CONFIG.PLAYER.MAX_SPEED * 0.09;
+      const glowPulse = 0.85 + 0.15 * Math.sin(this.idleTime * 3.8);
+
+      ctx.save();
+
+      // Grounded contact shadow on the metal deck
+      ctx.fillStyle = "rgba(0, 0, 0, 0.52)";
+      ctx.beginPath();
+      ctx.ellipse(this.px, groundY + 1, 20 + speedRatio * 3, 4.5, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Soft warm/cyan rim aura for high figure-ground readability
+      const aura = ctx.createRadialGradient(
+        this.px,
+        groundY - 32 + bobY,
+        4,
+        this.px,
+        groundY - 32 + bobY,
+        46
+      );
+      aura.addColorStop(0, "rgba(255, 224, 168, 0.16)");
+      aura.addColorStop(0.55, "rgba(92, 225, 230, 0.06)");
+      aura.addColorStop(1, "rgba(92, 225, 230, 0)");
+      ctx.fillStyle = aura;
+      ctx.beginPath();
+      ctx.arc(this.px, groundY - 32 + bobY, 46, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Transform to character anchor (feet center)
+      ctx.translate(this.px, groundY);
+      ctx.scale(this.facing, 1);
+      ctx.rotate(lean);
+
+      // 1. Back leg
+      this.drawLeg(ctx, -4 - legSwing * 0.85, -18 + bobY * 0.4, -legSwing * 0.5, "#232a36", "#5e431f");
+
+      // 2. Back arm
+      this.drawArm(ctx, 4 + armSwing * 0.5, -36 + bobY, armSwing * 0.7, "#3b4352", "#9c7134");
+
+      // 3. Brass Vacuum-Tube Backpack
+      ctx.save();
+      ctx.translate(-15, -42 + bobY);
+      // Pack frame
+      ctx.fillStyle = "#5e431f";
+      ctx.strokeStyle = "#d4a45a";
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.roundRect(-6, 0, 12, 24, 3);
+      ctx.fill();
+      ctx.stroke();
+
+      // Glowing glass canister inside backpack
+      ctx.fillStyle = "rgba(180, 235, 242, 0.2)";
+      ctx.beginPath();
+      ctx.roundRect(-3, 3, 6, 16, 2);
+      ctx.fill();
+
+      ctx.shadowColor = "#5ce1e6";
+      ctx.shadowBlur = 10 * glowPulse;
+      ctx.fillStyle = "#7ef2f6";
+      ctx.fillRect(-1.5, 5, 3, 12);
+      ctx.restore();
+
+      // 4. Front leg
+      this.drawLeg(ctx, 4 + legSwing * 0.85, -18 + bobY * 0.4, legSwing * 0.5, "#364050", "#b88943");
+
+      // 5. Torso / insulated industrial explorer coat
+      ctx.save();
+      ctx.translate(0, -40 + bobY);
+      const coatGrad = ctx.createLinearGradient(-11, 0, 11, 24);
+      coatGrad.addColorStop(0, "#d9cfc1");
+      coatGrad.addColorStop(0.55, "#b3a592");
+      coatGrad.addColorStop(1, "#7c6e5c");
+      ctx.fillStyle = coatGrad;
+      ctx.strokeStyle = "#2b241d";
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.moveTo(-10, 2);
+      ctx.lineTo(10, 2);
+      ctx.lineTo(12, 23);
+      ctx.lineTo(-12, 23);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+
+      // Brass utility belt & buckle
+      ctx.fillStyle = "#5e431f";
+      ctx.fillRect(-11, 15, 22, 4);
+      ctx.fillStyle = "#f0c674";
+      ctx.fillRect(-3, 14.5, 8, 5);
+
+      // Chest pressure gauge / harness strap
+      ctx.strokeStyle = "#6e4c23";
+      ctx.lineWidth = 2.4;
+      ctx.beginPath();
+      ctx.moveTo(-8, 2);
+      ctx.lineTo(7, 15);
+      ctx.stroke();
+
+      ctx.fillStyle = "#f5a642";
+      ctx.shadowColor = "#f5a642";
+      ctx.shadowBlur = 6 * glowPulse;
+      ctx.beginPath();
+      ctx.arc(3, 8, 2.5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+
+      // 6. Industrial brass & glass helmet
+      ctx.save();
+      ctx.translate(1, -52 + bobY);
+
+      // Neck collar
+      ctx.fillStyle = "#9c7134";
+      ctx.fillRect(-7, 7, 14, 5);
+
+      // Helmet dome
+      const helmGrad = ctx.createRadialGradient(-3, -4, 2, 0, 0, 14);
+      helmGrad.addColorStop(0, "#f2cf88");
+      helmGrad.addColorStop(0.55, "#b88943");
+      helmGrad.addColorStop(1, "#5e431f");
+      ctx.fillStyle = helmGrad;
+      ctx.strokeStyle = "#2b2013";
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.arc(0, 0, 12.5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+
+      // Small top antenna / filament pin
+      ctx.strokeStyle = "#d4a45a";
+      ctx.lineWidth = 1.8;
+      ctx.beginPath();
+      ctx.moveTo(-3, -12);
+      ctx.lineTo(-4, -18);
+      ctx.stroke();
+      ctx.fillStyle = "#fff1d0";
+      ctx.shadowColor = "#f5a642";
+      ctx.shadowBlur = 7 * glowPulse;
+      ctx.beginPath();
+      ctx.arc(-4, -18.5, 2, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.shadowBlur = 0;
+
+      // Glowing cyan glass visor
+      ctx.fillStyle = "#0e2b33";
+      ctx.strokeStyle = "#e6be73";
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.roundRect(0, -6.5, 11.5, 10.5, 5);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.fillStyle = "#7ef2f6";
+      ctx.shadowColor = "#5ce1e6";
+      ctx.shadowBlur = 10 * glowPulse;
+      ctx.beginPath();
+      ctx.roundRect(2, -4.5, 7.5, 6.5, 3);
+      ctx.fill();
+      ctx.shadowBlur = 0;
+
+      // Visor specular glint
+      ctx.fillStyle = "rgba(255, 255, 255, 0.72)";
+      ctx.fillRect(3.2, -3.5, 3.2, 1.5);
+      ctx.restore();
+
+      // 7. Front arm
+      this.drawArm(ctx, -2 - armSwing * 0.5, -36 + bobY, -armSwing * 0.7, "#c7bba8", "#d4a45a");
+
+      ctx.restore();
+    }
+
+    drawLeg(ctx, x, y, tilt, pantsColor, bootColor) {
+      ctx.save();
+      ctx.translate(x, y);
+      ctx.rotate(tilt * 0.04);
+
+      ctx.fillStyle = pantsColor;
+      ctx.strokeStyle = "#14161b";
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.roundRect(-4.5, 0, 9, 13, 2);
+      ctx.fill();
+      ctx.stroke();
+
+      // Heavy industrial boot
+      ctx.fillStyle = bootColor;
+      ctx.beginPath();
+      ctx.roundRect(-4.5, 11, 12, 7, 2);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.restore();
+    }
+
+    drawArm(ctx, x, y, swing, sleeveColor, cuffColor) {
+      ctx.save();
+      ctx.translate(x, y);
+      ctx.rotate(swing * 0.045);
+
+      ctx.fillStyle = sleeveColor;
+      ctx.strokeStyle = "#1f1d1a";
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.roundRect(-3.8, 0, 7.6, 15, 3);
+      ctx.fill();
+      ctx.stroke();
+
+      // Brass gauntlet glove
+      ctx.fillStyle = cuffColor;
+      ctx.beginPath();
+      ctx.roundRect(-4, 12, 8, 6, 2);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.restore();
+    }
+  }
+
+  /**
+   * Main engine managing the animation loop and subsystems.
    */
   class Game {
     constructor(canvas) {
       this.viewport = new Viewport(canvas);
       this.renderer = new LabRenderer();
+      this.input = new InputManager();
+      this.player = new Player(this.viewport);
       this.running = false;
       this.rafId = null;
       this.lastTimestamp = 0;
@@ -644,6 +995,7 @@
     start() {
       if (this.running) return;
       this.viewport.init();
+      this.input.init();
       this.running = true;
       this.lastTimestamp = performance.now();
       this.rafId = requestAnimationFrame(this.loop);
@@ -656,22 +1008,25 @@
         cancelAnimationFrame(this.rafId);
         this.rafId = null;
       }
+      this.input.destroy();
       this.viewport.destroy();
     }
 
     update(dt) {
       this.elapsed += dt;
       this.renderer.update(dt);
-      // Future game systems (input, physics, entities, camera) will update here.
+      this.player.update(dt, this.input);
     }
 
     render() {
+      const ctx = this.viewport.ctx;
       this.renderer.render(
-        this.viewport.ctx,
+        ctx,
         this.viewport.width,
         this.viewport.height,
         this.elapsed
       );
+      this.player.render(ctx);
     }
 
     loop(timestamp) {
