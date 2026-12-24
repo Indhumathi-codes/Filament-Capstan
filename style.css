@@ -1,0 +1,94 @@
+:root {
+  /* Dark Vacuum Tube Laboratory Palette */
+  --bg-void: #08090c;
+  --bg-chassis: #111318;
+  --brass-dim: rgba(184, 137, 67, 0.25);
+  --brass-mid: #b88943;
+  --filament-amber: #f5a642;
+  --filament-glow: rgba(245, 166, 66, 0.45);
+  --text-muted: rgba(226, 212, 186, 0.55);
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+html,
+body {
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background-color: var(--bg-void);
+  color: var(--text-muted);
+  font-family: "Courier New", Courier, monospace;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.lab-shell {
+  position: relative;
+  width: 100vw;
+  height: 100vh;
+  overflow: hidden;
+  background-color: var(--bg-void);
+}
+
+#game-canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  touch-action: none;
+}
+
+/* Soft edge vignette to evoke a glass viewport in a dark lab */
+.lab-vignette {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: radial-gradient(
+    ellipse at center,
+    transparent 45%,
+    rgba(4, 5, 7, 0.6) 80%,
+    rgba(2, 3, 4, 0.92) 100%
+  );
+  box-shadow: inset 0 0 0 1px var(--brass-dim);
+}
+
+/* Minimal corner nameplate */
+.lab-badge {
+  position: absolute;
+  top: 16px;
+  left: 20px;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  pointer-events: none;
+  letter-spacing: 0.16em;
+  font-size: 11px;
+  color: var(--text-muted);
+  opacity: 0.75;
+}
+
+.indicator-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background-color: var(--filament-amber);
+  box-shadow: 0 0 8px 2px var(--filament-glow);
+  animation: tube-pulse 3.6s ease-in-out infinite;
+}
+
+@keyframes tube-pulse {
+  0%, 100% {
+    opacity: 0.7;
+    box-shadow: 0 0 6px 1px rgba(245, 166, 66, 0.35);
+  }
+  50% {
+    opacity: 1;
+    box-shadow: 0 0 10px 2px rgba(245, 166, 66, 0.6);
+  }
+}
