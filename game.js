@@ -212,10 +212,15 @@
       this.dust.update(dt);
     }
 
-    render(ctx, width, height, elapsed) {
-      this.drawIndustrialBackground(ctx, width, height);
+    render(ctx, width, height, elapsed, level = 1) {
+      this.drawIndustrialBackground(ctx, width, height, level);
       this.drawOverheadTruss(ctx, width, height);
       this.drawGlowingPipes(ctx, width, height, elapsed);
+
+      // Extra mechanical auxiliary turbines for Level 2
+      if (level >= 2) {
+        this.drawAuxTurbines(ctx, width, height, elapsed);
+      }
 
       // Back depth vacuum tubes
       for (const tube of this.tubes) {
@@ -238,7 +243,7 @@
       this.dust.render(ctx, width, height, elapsed);
     }
 
-    drawIndustrialBackground(ctx, width, height) {
+    drawIndustrialBackground(ctx, width, height, level = 1) {
       const grad = ctx.createRadialGradient(
         width * 0.5,
         height * 0.42,
@@ -247,9 +252,16 @@
         height * 0.5,
         Math.max(width, height) * 0.78
       );
-      grad.addColorStop(0, THEME.bgCore);
-      grad.addColorStop(0.65, THEME.bgTop);
-      grad.addColorStop(1, THEME.bgBottom);
+      if (level >= 2) {
+        // Cooler deep teal/indigo-slate atmosphere for Level 2
+        grad.addColorStop(0, "#102029");
+        grad.addColorStop(0.65, "#070e14");
+        grad.addColorStop(1, "#04060a");
+      } else {
+        grad.addColorStop(0, THEME.bgCore);
+        grad.addColorStop(0.65, THEME.bgTop);
+        grad.addColorStop(1, THEME.bgBottom);
+      }
       ctx.fillStyle = grad;
       ctx.fillRect(0, 0, width, height);
 
@@ -303,6 +315,47 @@
         ctx.stroke();
       }
       ctx.restore();
+    }
+
+    drawAuxTurbines(ctx, width, height, elapsed) {
+      const turbines = [
+        { x: width * 0.16, y: height * 0.24, r: Math.min(width, height) * 0.075, dir: 1 },
+        { x: width * 0.84, y: height * 0.24, r: Math.min(width, height) * 0.075, dir: -1 },
+      ];
+      for (const t of turbines) {
+        ctx.save();
+        ctx.translate(t.x, t.y);
+        ctx.rotate(elapsed * 0.85 * t.dir);
+
+        // Outer steel ring
+        ctx.fillStyle = "rgba(18, 28, 38, 0.9)";
+        ctx.strokeStyle = "rgba(92, 225, 230, 0.45)";
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.arc(0, 0, t.r, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+
+        // Rotating turbine blades
+        ctx.strokeStyle = "#b88943";
+        ctx.lineWidth = 4;
+        for (let i = 0; i < 6; i += 1) {
+          const a = (i / 6) * Math.PI * 2;
+          ctx.beginPath();
+          ctx.moveTo(Math.cos(a) * t.r * 0.25, Math.sin(a) * t.r * 0.25);
+          ctx.lineTo(Math.cos(a) * t.r * 0.88, Math.sin(a) * t.r * 0.88);
+          ctx.stroke();
+        }
+
+        // Glowing cyan core
+        ctx.fillStyle = "#7ef2f6";
+        ctx.shadowColor = "#5ce1e6";
+        ctx.shadowBlur = 12;
+        ctx.beginPath();
+        ctx.arc(0, 0, t.r * 0.22, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      }
     }
 
     drawOverheadTruss(ctx, width, height) {
@@ -2868,7 +2921,8 @@
         ctx,
         this.viewport.width,
         this.viewport.height,
-        this.elapsed
+        this.elapsed,
+        this.level
       );
       this.currents.render(ctx, this.viewport.width, this.viewport.height);
       this.capstan.render(ctx);
