@@ -750,22 +750,22 @@
           ? "CALM"
           : (this.strength > 0 ? "LIGHT ►" : "◄ LIGHT");
       } else {
-        // Level 2+: stronger shifting vacuum currents
+        // Level 2+: stronger, faster-shifting vacuum currents
         this.changeTimer -= dt;
         if (this.changeTimer <= 0) {
-          const cycle = Math.floor(this.elapsed / 5.5) % 4;
+          const cycle = Math.floor(this.elapsed / 4.2) % 4;
           if (cycle === 0) {
             this.targetStrength = 0.0;
             this.stateLabel = "CALM";
-            this.changeTimer = 4.0;
+            this.changeTimer = 2.8;
           } else if (cycle === 1 || cycle === 3) {
-            this.targetStrength = 0.85;
-            this.stateLabel = "HEADWIND ►";
-            this.changeTimer = 5.5;
+            this.targetStrength = 1.15;
+            this.stateLabel = "HEADWIND ►►";
+            this.changeTimer = 4.2;
           } else {
-            this.targetStrength = -0.6;
-            this.stateLabel = "◄ TAILWIND";
-            this.changeTimer = 4.5;
+            this.targetStrength = -0.85;
+            this.stateLabel = "◄◄ TAILWIND";
+            this.changeTimer = 3.4;
           }
         }
       }
@@ -1664,9 +1664,9 @@
       const baseDefs = CONFIG.PLATFORM_DEFS;
       const level2Extras = level >= 2
         ? [
-            // Extra split-lane upper & mid bridges for Level 2
-            Object.freeze({ id: "l2-upper-left", type: "elevated", x: 0.22, y: 0.34, w: 0.14, h: 14, rails: true, main: false }),
-            Object.freeze({ id: "l2-upper-right", type: "elevated", x: 0.64, y: 0.34, w: 0.14, h: 14, rails: true, main: false }),
+            // Extra narrower split-lane upper bridges for tighter Level 2 jumps
+            Object.freeze({ id: "l2-upper-left", type: "elevated", x: 0.23, y: 0.34, w: 0.11, h: 14, rails: true, main: false }),
+            Object.freeze({ id: "l2-upper-right", type: "elevated", x: 0.66, y: 0.34, w: 0.11, h: 14, rails: true, main: false }),
           ]
         : [];
 
@@ -1707,7 +1707,7 @@
         let newY = p.baseY;
 
         if (p.type === "moving") {
-          const speedMult = this.level >= 2 ? 1.35 : 1.0;
+          const speedMult = this.level >= 2 ? 1.65 : 1.0;
           const offset = Math.sin(this.elapsed * p.speed * speedMult + p.phase) * p.range;
           if (p.axis === "x") {
             newX = (normX + offset) * width;
@@ -2603,19 +2603,30 @@
     }
 
     setLevel(level) {
-      this.cycleDuration = level >= 2 ? 4.6 : 6.0;
+      this.cycleDuration = level >= 2 ? 3.6 : 6.0;
     }
 
     update(dt) {
       this.elapsed += dt;
       for (const b of this.barriers) {
         const t = (this.elapsed + b.phaseOffset) % this.cycleDuration;
-        if (t < 2.6) {
-          b.state = "ACTIVE";
-        } else if (t < 3.6) {
-          b.state = "WARNING";
+        if (this.cycleDuration <= 4.0) {
+          // Level 2 tighter barrier windows
+          if (t < 1.8) {
+            b.state = "ACTIVE";
+          } else if (t < 2.45) {
+            b.state = "WARNING";
+          } else {
+            b.state = "OPEN";
+          }
         } else {
-          b.state = "OPEN";
+          if (t < 2.6) {
+            b.state = "ACTIVE";
+          } else if (t < 3.6) {
+            b.state = "WARNING";
+          } else {
+            b.state = "OPEN";
+          }
         }
       }
     }
