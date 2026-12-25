@@ -1226,10 +1226,6 @@
         if (input.consumeReleasePress()) {
           this.releaseOnce();
         }
-      } else if (input) {
-        // Clear any stray E/Q press when away from the capstan
-        input.consumeInteractPress();
-        input.consumeReleasePress();
       }
 
       // Spring-damper rotation toward target ratchet notch
@@ -1751,6 +1747,8 @@
     constructor(viewport) {
       this.viewport = viewport;
       this.elapsed = 0;
+      this.level = 1;
+      this.activeDefs = CONFIG.PLATFORM_DEFS;
       this.platforms = CONFIG.PLATFORM_DEFS.map((def) => ({
         ...def,
         x: 0,
@@ -3118,6 +3116,9 @@
         if (this.level >= 2) {
           this.leftCapstan.update(dt, this.player, this.input, -this.currents.getForce() * 0.85);
         }
+        // Clear any unconsumed E/Q presses after all capstans have checked range
+        this.input.consumeInteractPress();
+        this.input.consumeReleasePress();
         if (this.capstan.steps !== prevRightSteps || this.leftCapstan.steps !== prevLeftSteps) {
           this.audio.playRatchetClick();
         }
