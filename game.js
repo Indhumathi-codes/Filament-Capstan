@@ -817,11 +817,97 @@
       this.tone(240, 180, 0.08, "sawtooth", 0.06);
     }
 
+    playLifeLost() {
+      this.tone(260, 110, 0.22, "sawtooth", 0.26);
+      setTimeout(() => this.tone(160, 75, 0.26, "square", 0.16), 90);
+    }
+
     playLevelComplete() {
       const notes = [330, 415.3, 493.88, 659.25];
       notes.forEach((n, idx) => {
         setTimeout(() => this.tone(n, n * 1.01, 0.32, "triangle", 0.22), idx * 110);
       });
+    }
+  }
+
+  /**
+   * Overheating glass anodes placed along the laboratory deck that pulse
+   * with a clear warning indicator and damage the player on contact.
+   */
+  class GlassAnodeSystem {
+    constructor(viewport) {
+      this.viewport = viewport;
+      this.elapsed = 0;
+      this.anodes = [
+        { xRatio: 0.43, w: 26, h: 42, levelMin: 1 },
+        { xRatio: 0.62, w: 26, h: 42, levelMin: 2 },
+      ];
+    }
+
+    update(dt) {
+      this.elapsed += dt;
+    }
+
+    getHazardRects(level) {
+      const width = this.viewport.width;
+      const height = this.viewport.height;
+      const floorY = height * CONFIG.FLOOR_Y_RATIO;
+      return this.anodes
+        .filter((a) => level >= a.levelMin)
+        .map((a) => ({
+          x: width * a.xRatio - a.w * 0.5,
+          y: floorY - a.h,
+          w: a.w,
+          h: a.h,
+          cx: width * a.xRatio,
+          topY: floorY - a.h,
+        }));
+    }
+
+    render(ctx, level) {
+      const hazards = this.getHazardRects(level);
+      const pulse = 0.65 + 0.35 * Math.sin(this.elapsed * 7.5);
+      for (const h of hazards) {
+        ctx.save();
+
+        const glow = ctx.createRadialGradient(h.cx, h.topY + h.h * 0.45, 4, h.cx, h.topY + h.h * 0.45, 42);
+        glow.addColorStop(0, `rgba(255, 92, 54, ${(0.38 * pulse).toFixed(3)})`);
+        glow.addColorStop(1, "rgba(255, 92, 54, 0)");
+        ctx.fillStyle = glow;
+        ctx.beginPath();
+        ctx.arc(h.cx, h.topY + h.h * 0.45, 42, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.fillStyle = "rgba(255, 110, 72, 0.22)";
+        ctx.strokeStyle = `rgba(255, 140, 96, ${(0.65 + 0.3 * pulse).toFixed(3)})`;
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        ctx.roundRect(h.x, h.topY, h.w, h.h, [13, 13, 3, 3]);
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.strokeStyle = "#ff4e2a";
+        ctx.shadowColor = "#ff4e2a";
+        ctx.shadowBlur = 12 * pulse;
+        ctx.lineWidth = 2.6;
+        ctx.beginPath();
+        ctx.moveTo(h.cx - 4, h.topY + h.h - 10);
+        ctx.lineTo(h.cx, h.topY + 11);
+        ctx.lineTo(h.cx + 4, h.topY + h.h - 10);
+        ctx.stroke();
+        ctx.shadowBlur = 0;
+
+        ctx.fillStyle = "#5e431f";
+        ctx.fillRect(h.x - 3, h.topY + h.h - 8, h.w + 6, 8);
+
+        ctx.font = 'bold 8px "Courier New", Courier, monospace';
+        ctx.textAlign = "center";
+        ctx.textBaseline = "bottom";
+        ctx.fillStyle = `rgba(255, 118, 92, ${(0.65 + 0.35 * pulse).toFixed(3)})`;
+        ctx.fillText("OVERHEAT", h.cx, h.topY - 5);
+
+        ctx.restore();
+      }
     }
   }
 
@@ -1505,10 +1591,8 @@
         const promptY = cy - radius * 1.32 + Math.sin(this.elapsed * 4.5) * 3;
         const pct = Math.round((this.steps / this.maxSteps) * 100);
         const label = this.steps >= this.maxSteps
-          ? "[Q] RELEASE CHAIN (100%)"
-          : this.steps > 0
-            ? `[E] WIND  [Q] RELEASE (${pct}%)`
-            : `[E] WIND CAPSTAN (${pct}%)`;
+          ? "CHAIN LOCKED (100%)"
+          : `Press E to operate capstan (${pct}%)`;
 
         ctx.save();
         ctx.font = 'bold 12px "Courier New", Courier, monospace';
@@ -2490,7 +2574,7 @@
    */
   class LabHUD {
     render(ctx, width, height, state) {
-      const { player, capstan, currents, elapsed, levelComplete, level } = state;
+      const { player, capstan, currents, elapsed, levelComplete, level, lives, lifeLostTimer } = state;
       const pad = 16;
       const panelH = 52;
       const panelY = 44; // Sit cleanly below the subtle top-left nameplate
@@ -2512,16 +2596,9 @@
         panelY + 8
       );
 
-      const pStatus = capstan.inRange
-        ? "AT CAPSTAN"
-        : player.grounded
-          ? "GROUNDED"
-          : "AIRBORNE";
-      const statusColor = capstan.inRange ? "#7ef2f6" : "#fff1d0";
-      ctx.fillStyle = "rgba(226, 212, 186, 0.65)";
-      ctx.fillText("SUIT:", pad + 10, panelY + 26);
-      ctx.fillStyle = statusColor;
-      ctx.fillText(pStatus, pad + 48, panelY + 26);
+      const hearts = "❤️".repeat(Math.max(0, lives)) + "🖤".repeat(Math.max(0, 3 - lives));
+      ctx.fillStyle = "rgba(226, 212, 186, 0.72)";
+      ctx.fillText(`LIVES ${hearts}`, pad + 10, panelY + 26);
 
       // Compact countdown timer on the right of the left panel
       const timeLimit = level === 1 ? 90 : 75;
@@ -2666,6 +2743,16 @@
         ctx.lineTo(arrowX - dir * 6, floorY - 17);
         ctx.closePath();
         ctx.fill();
+      }
+
+      // Brief floating "Life Lost!" banner on damage
+      if (lifeLostTimer > 0) {
+        const a = Math.min(1, lifeLostTimer * 1.6);
+        ctx.font = `bold 20px ${mono}`;
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillStyle = `rgba(255, 92, 92, ${a.toFixed(3)})`;
+        ctx.fillText("LIFE LOST!", width * 0.5, height * 0.24 - (1.2 - lifeLostTimer) * 18);
       }
 
       // --- Subtle Bottom Controls Strip ---
@@ -2883,6 +2970,7 @@
       this.leftCapstan.maxSteps = 8;
       this.platformManager = new PlatformManager(this.viewport);
       this.barriers = new BarrierSystem(this.viewport);
+      this.anodes = new GlassAnodeSystem(this.viewport);
       this.hud = new LabHUD();
       this.input = new InputManager();
       this.player = new Player(this.viewport);
@@ -2891,6 +2979,10 @@
       this.unlockedLevel = 1;
       this.levelCompleted = false;
       this.levelFailed = false;
+      this.lives = 3;
+      this.damageCooldown = 0;
+      this.lifeLostTimer = 0;
+      this.damageFlash = 0;
       this.running = false;
       this.rafId = null;
       this.lastTimestamp = 0;
@@ -2927,40 +3019,55 @@
       const mins = Math.floor(this.elapsed / 60).toString().padStart(2, "0");
       const secs = Math.floor(this.elapsed % 60).toString().padStart(2, "0");
 
-      if (eyebrow) eyebrow.textContent = `SECTOR 0${this.level} CLEARED`;
-      if (title) title.textContent = "BARGE DOCKED!";
+      if (eyebrow) eyebrow.textContent = this.level === 1 ? "LEVEL 1 CLEARED" : "ALL SECTORS CLEARED";
+      if (title) title.textContent = this.level === 1 ? "LEVEL 1 COMPLETED" : "GAME COMPLETED";
       if (msg) {
         msg.textContent = this.level === 1
           ? "You operated the tungsten capstan and hauled the heavy industrial barge safely into its berth."
-          : "You overcame the shifting vacuum currents and moored the heavy barge!";
+          : "Both barges are safely docked! You mastered the tungsten-glow capstan laboratory.";
       }
       if (timeEl) timeEl.textContent = `${mins}:${secs}`;
       if (nextEl) {
         nextEl.textContent = this.level === 1
-          ? "SECTOR 02 — SHIFTING CURRENTS"
-          : "REPLAY SECTOR 02";
+          ? "LEVEL 2 — DUAL-TARGET CHAMBER"
+          : "PLAY AGAIN FROM LEVEL 1";
       }
       if (btn) {
-        btn.textContent = this.level === 1 ? "CONTINUE TO LEVEL 2" : "REPLAY LEVEL 2";
+        btn.textContent = this.level === 1 ? "CONTINUE TO LEVEL 2" : "PLAY AGAIN";
       }
       if (overlay) overlay.classList.remove("is-hidden");
     }
 
-    showLevelFailed() {
+    showLevelFailed(reason = "Chamber time expired before the barge was safely docked.") {
       if (this.levelFailed || this.levelCompleted) return;
       this.levelFailed = true;
       this.audio.playBarrierToggle();
+      const failMsg = document.getElementById("fail-message");
+      if (failMsg) failMsg.textContent = reason;
       const overlay = document.getElementById("game-over-overlay");
       if (overlay) overlay.classList.remove("is-hidden");
     }
 
+    applyDamage(source) {
+      if (this.damageCooldown > 0 || this.levelCompleted || this.levelFailed) return;
+      this.lives = Math.max(0, this.lives - 1);
+      this.damageCooldown = 1.4;
+      this.lifeLostTimer = 1.2;
+      this.damageFlash = 0.45;
+      this.audio.playLifeLost();
+      if (this.lives <= 0) {
+        this.showLevelFailed(`All three lives lost (${source}).`);
+      }
+    }
+
     advanceLevel() {
-      if (this.level === 1 && this.unlockedLevel < 2) return;
       const overlay = document.getElementById("level-complete-overlay");
       if (overlay) overlay.classList.add("is-hidden");
 
       if (this.level === 1 && this.unlockedLevel >= 2) {
         this.level = 2;
+      } else if (this.level >= 2) {
+        this.level = 1;
       }
       this.capstan.maxSteps = this.level === 1 ? 8 : 10;
       this.platformManager.setLevel(this.level);
@@ -3052,6 +3159,10 @@
     resetLevel() {
       this.levelCompleted = false;
       this.levelFailed = false;
+      this.lives = 3;
+      this.damageCooldown = 0;
+      this.lifeLostTimer = 0;
+      this.damageFlash = 0;
       const winOverlay = document.getElementById("level-complete-overlay");
       const loseOverlay = document.getElementById("game-over-overlay");
       if (winOverlay) winOverlay.classList.add("is-hidden");
@@ -3085,26 +3196,33 @@
     }
 
     update(dt) {
-      this.elapsed += dt;
       this.renderer.update(dt);
       this.currents.update(dt, this.level);
       this.platformManager.update(dt);
       this.barriers.update(dt);
+      this.anodes.update(dt);
+      this.damageCooldown = Math.max(0, this.damageCooldown - dt);
+      this.lifeLostTimer = Math.max(0, this.lifeLostTimer - dt);
+      this.damageFlash = Math.max(0, this.damageFlash - dt * 1.8);
+
       if (this.started && !this.levelCompleted && !this.levelFailed) {
+        this.elapsed += dt;
         const timeLimit = this.level === 1 ? 90 : 75;
         if (this.elapsed >= timeLimit) {
-          this.showLevelFailed();
+          this.showLevelFailed("Chamber time expired before the barge was safely docked.");
+          return;
         }
         const wasGrounded = this.player.grounded;
         const prevVy = this.player.vy;
         const prevRightSteps = this.capstan.steps;
         const prevLeftSteps = this.leftCapstan.steps;
+        const activeBarriers = this.barriers.getActiveBarrierRects();
 
         this.player.update(
           dt,
           this.input,
           this.platformManager.getRects(),
-          this.barriers.getActiveBarrierRects()
+          activeBarriers
         );
         if (wasGrounded && !this.player.grounded && this.player.vy < -100) {
           this.audio.playJump();
@@ -3112,18 +3230,42 @@
           this.audio.playLand();
         }
 
+        const pHalfW = this.player.width * 0.5;
+        const pLeft = this.player.px - pHalfW;
+        const pRight = this.player.px + pHalfW;
+        const pTop = this.player.py - this.player.height;
+        const pBottom = this.player.py;
+        for (const b of activeBarriers) {
+          if (pRight > b.x - 4 && pLeft < b.x + b.w + 4 && pBottom > b.y && pTop < b.y + b.h) {
+            this.applyDamage("blocked energy barrier");
+            break;
+          }
+        }
+        for (const a of this.anodes.getHazardRects(this.level)) {
+          if (pRight > a.x && pLeft < a.x + a.w && pBottom > a.y && pTop < a.y + a.h) {
+            this.applyDamage("overheating glass anode");
+            break;
+          }
+        }
+
         this.capstan.update(dt, this.player, this.input, this.currents.getForce());
         if (this.level >= 2) {
           this.leftCapstan.update(dt, this.player, this.input, -this.currents.getForce() * 0.85);
         }
-        // Clear any unconsumed E/Q presses after all capstans have checked range
         this.input.consumeInteractPress();
         this.input.consumeReleasePress();
         if (this.capstan.steps !== prevRightSteps || this.leftCapstan.steps !== prevLeftSteps) {
           this.audio.playRatchetClick();
         }
-        const rightDone = this.capstan.steps >= this.capstan.maxSteps && this.capstan.windProgress > 0.96;
-        const leftDone = this.level < 2 || (this.leftCapstan.steps >= this.leftCapstan.maxSteps && this.leftCapstan.windProgress > 0.96);
+
+        const rightDockX = this.viewport.width * 0.70;
+        const rightDockY = this.viewport.height * 0.19;
+        const rightDist = Math.hypot(this.capstan.barge.x - rightDockX, this.capstan.barge.y - rightDockY);
+        const rightDone = this.capstan.windProgress > 0.95 && rightDist < 38;
+
+        const leftDist = Math.hypot(this.leftCapstan.barge.x - rightDockX, this.leftCapstan.barge.y - rightDockY);
+        const leftDone = this.level < 2 || (this.leftCapstan.windProgress > 0.95 && leftDist < 38);
+
         if (rightDone && leftDone) {
           this.showLevelComplete();
         }
@@ -3160,8 +3302,14 @@
         this.elapsed
       );
       this.barriers.render(ctx);
+      this.anodes.render(ctx, this.level);
       this.player.render(ctx);
       ctx.restore();
+
+      if (this.damageFlash > 0) {
+        ctx.fillStyle = `rgba(255, 62, 62, ${(this.damageFlash * 0.35).toFixed(3)})`;
+        ctx.fillRect(0, 0, this.viewport.width, this.viewport.height);
+      }
 
       // Screen-space industrial HUD (shown once gameplay begins)
       if (this.started) {
@@ -3172,6 +3320,8 @@
           elapsed: this.elapsed,
           level: this.level,
           levelComplete: this.levelCompleted,
+          lives: this.lives,
+          lifeLostTimer: this.lifeLostTimer,
         });
       }
     }
