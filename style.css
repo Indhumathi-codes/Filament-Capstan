@@ -73,6 +73,34 @@ body {
   opacity: 0.75;
 }
 
+.mute-btn {
+  position: absolute;
+  top: 12px;
+  right: 16px;
+  z-index: 20;
+  padding: 5px 10px;
+  font-family: "Courier New", Courier, monospace;
+  font-size: 10px;
+  font-weight: bold;
+  letter-spacing: 0.12em;
+  color: var(--filament-amber);
+  background: rgba(10, 12, 16, 0.8);
+  border: 1px solid rgba(184, 137, 67, 0.45);
+  border-radius: 4px;
+  cursor: pointer;
+  transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+.mute-btn:hover {
+  background: rgba(24, 28, 38, 0.92);
+  border-color: var(--filament-amber);
+}
+
+.mute-btn.is-muted {
+  color: rgba(226, 212, 186, 0.45);
+  border-color: rgba(184, 137, 67, 0.22);
+}
+
 .indicator-dot {
   width: 6px;
   height: 6px;

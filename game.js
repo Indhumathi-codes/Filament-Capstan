@@ -720,6 +720,112 @@
   }
 
   /**
+   * Procedural Web Audio sound engine for SFX and subtle vacuum-tube ambience.
+   */
+  class AudioEngine {
+    constructor() {
+      this.ctx = null;
+      this.master = null;
+      this.ambientGain = null;
+      this.muted = false;
+      this.unlocked = false;
+    }
+
+    unlock() {
+      if (this.unlocked) {
+        if (this.ctx && this.ctx.state === "suspended") {
+          this.ctx.resume().catch(() => {});
+        }
+        return;
+      }
+      const AudioCtx = window.AudioContext || window.webkitAudioContext;
+      if (!AudioCtx) return;
+
+      this.ctx = new AudioCtx();
+      this.master = this.ctx.createGain();
+      this.master.gain.value = this.muted ? 0 : 0.45;
+      this.master.connect(this.ctx.destination);
+
+      // Subtle low laboratory vacuum-tube ambient hum
+      this.ambientGain = this.ctx.createGain();
+      this.ambientGain.gain.value = 0.06;
+      this.ambientGain.connect(this.master);
+
+      const hum1 = this.ctx.createOscillator();
+      hum1.type = "sine";
+      hum1.frequency.value = 55;
+      hum1.connect(this.ambientGain);
+      hum1.start();
+
+      const hum2 = this.ctx.createOscillator();
+      hum2.type = "triangle";
+      hum2.frequency.value = 110.2;
+      const g2 = this.ctx.createGain();
+      g2.gain.value = 0.25;
+      hum2.connect(g2);
+      g2.connect(this.ambientGain);
+      hum2.start();
+
+      this.unlocked = true;
+    }
+
+    toggleMute() {
+      this.muted = !this.muted;
+      if (this.master && this.ctx) {
+        this.master.gain.setTargetAtTime(this.muted ? 0 : 0.45, this.ctx.currentTime, 0.03);
+      }
+      return this.muted;
+    }
+
+    tone(freq, endFreq, dur, type = "sine", vol = 0.2) {
+      if (!this.unlocked || this.muted || !this.ctx) return;
+      const t = this.ctx.currentTime;
+      const osc = this.ctx.createOscillator();
+      const gain = this.ctx.createGain();
+      osc.type = type;
+      osc.frequency.setValueAtTime(freq, t);
+      if (endFreq !== freq) {
+        osc.frequency.exponentialRampToValueAtTime(Math.max(20, endFreq), t + dur);
+      }
+      gain.gain.setValueAtTime(0.0001, t);
+      gain.gain.linearRampToValueAtTime(vol, t + 0.01);
+      gain.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+      osc.connect(gain);
+      gain.connect(this.master);
+      osc.start(t);
+      osc.stop(t + dur + 0.02);
+    }
+
+    playJump() {
+      this.tone(190, 420, 0.14, "triangle", 0.22);
+    }
+
+    playLand() {
+      this.tone(135, 52, 0.11, "sine", 0.26);
+    }
+
+    playRatchetClick() {
+      // Mechanical ratchet click + capstan rotation thud + chain clink
+      this.tone(920, 320, 0.045, "square", 0.14);
+      this.tone(120, 65, 0.16, "sawtooth", 0.16);
+      setTimeout(() => this.tone(680, 520, 0.06, "triangle", 0.09), 55);
+      // Low barge pull rumble
+      setTimeout(() => this.tone(78, 58, 0.24, "sine", 0.15), 70);
+    }
+
+    playBarrierToggle() {
+      this.tone(240, 180, 0.08, "sawtooth", 0.06);
+    }
+
+    playLevelComplete() {
+      const notes = [330, 415.3, 493.88, 659.25];
+      notes.forEach((n, idx) => {
+        setTimeout(() => this.tone(n, n * 1.01, 0.32, "triangle", 0.22), idx * 110);
+      });
+    }
+  }
+
+  /**
    * Simulates shifting vacuum-chamber currents that visually stream across
    * the laboratory and physically push the suspended industrial barge.
    */
@@ -2765,6 +2871,7 @@
   class Game {
     constructor(canvas) {
       this.viewport = new Viewport(canvas);
+      this.audio = new AudioEngine();
       this.renderer = new LabRenderer();
       this.currents = new CurrentSystem(this.viewport);
       this.capstan = new CapstanMechanism(this.viewport);
@@ -2791,6 +2898,7 @@
     beginGameplay() {
       if (this.started) return;
       this.started = true;
+      this.audio.unlock();
       const overlay = document.getElementById("start-overlay");
       if (overlay) {
         overlay.classList.add("is-hidden");
@@ -2800,6 +2908,7 @@
     showLevelComplete() {
       if (this.levelCompleted) return;
       this.levelCompleted = true;
+      this.audio.playLevelComplete();
       if (this.level >= this.unlockedLevel) {
         this.unlockedLevel = Math.min(2, this.level + 1);
       }
@@ -2862,6 +2971,15 @@
       if (continueBtn) {
         continueBtn.addEventListener("click", () => this.advanceLevel());
       }
+      const muteBtn = document.getElementById("mute-btn");
+      if (muteBtn) {
+        muteBtn.addEventListener("click", () => {
+          this.audio.unlock();
+          const muted = this.audio.toggleMute();
+          muteBtn.textContent = muted ? "SOUND: OFF" : "SOUND: ON";
+          muteBtn.classList.toggle("is-muted", muted);
+        });
+      }
       window.addEventListener("keydown", (e) => {
         if (!this.started && e.code === "Enter") {
           this.beginGameplay();
@@ -2914,15 +3032,29 @@
       this.platformManager.update(dt);
       this.barriers.update(dt);
       if (this.started && !this.levelCompleted) {
+        const wasGrounded = this.player.grounded;
+        const prevVy = this.player.vy;
+        const prevRightSteps = this.capstan.steps;
+        const prevLeftSteps = this.leftCapstan.steps;
+
         this.player.update(
           dt,
           this.input,
           this.platformManager.getRects(),
           this.barriers.getActiveBarrierRects()
         );
+        if (wasGrounded && !this.player.grounded && this.player.vy < -100) {
+          this.audio.playJump();
+        } else if (!wasGrounded && this.player.grounded && prevVy > 120) {
+          this.audio.playLand();
+        }
+
         this.capstan.update(dt, this.player, this.input, this.currents.getForce());
         if (this.level >= 2) {
           this.leftCapstan.update(dt, this.player, this.input, -this.currents.getForce() * 0.85);
+        }
+        if (this.capstan.steps !== prevRightSteps || this.leftCapstan.steps !== prevLeftSteps) {
+          this.audio.playRatchetClick();
         }
         const rightDone = this.capstan.steps >= this.capstan.maxSteps && this.capstan.windProgress > 0.96;
         const leftDone = this.level < 2 || (this.leftCapstan.steps >= this.leftCapstan.maxSteps && this.leftCapstan.windProgress > 0.96);
