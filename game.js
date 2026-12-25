@@ -2525,11 +2525,15 @@
       ctx.fillStyle = statusColor;
       ctx.fillText(pStatus, pad + 48, panelY + 26);
 
-      // Compact elapsed clock on the right of the left panel
-      const mins = Math.floor(elapsed / 60).toString().padStart(2, "0");
-      const secs = Math.floor(elapsed % 60).toString().padStart(2, "0");
+      // Compact countdown timer on the right of the left panel
+      const timeLimit = level === 1 ? 90 : 75;
+      const remaining = Math.max(0, timeLimit - elapsed);
+      const mins = Math.floor(remaining / 60).toString().padStart(2, "0");
+      const secs = Math.floor(remaining % 60).toString().padStart(2, "0");
       ctx.textAlign = "right";
-      ctx.fillStyle = "rgba(226, 212, 186, 0.55)";
+      ctx.fillStyle = remaining <= 15
+        ? "#ff5c5c"
+        : (remaining <= 30 ? "#f5a642" : "rgba(226, 212, 186, 0.65)");
       ctx.fillText(`${mins}:${secs}`, pad + leftW - 10, panelY + 26);
 
       // --- Center Panel: Capstan Progress & Barge Mooring Position ---
@@ -2888,6 +2892,7 @@
       this.level = 1;
       this.unlockedLevel = 1;
       this.levelCompleted = false;
+      this.levelFailed = false;
       this.running = false;
       this.rafId = null;
       this.lastTimestamp = 0;
@@ -2943,6 +2948,14 @@
       if (overlay) overlay.classList.remove("is-hidden");
     }
 
+    showLevelFailed() {
+      if (this.levelFailed || this.levelCompleted) return;
+      this.levelFailed = true;
+      this.audio.playBarrierToggle();
+      const overlay = document.getElementById("game-over-overlay");
+      if (overlay) overlay.classList.remove("is-hidden");
+    }
+
     advanceLevel() {
       if (this.level === 1 && this.unlockedLevel < 2) return;
       const overlay = document.getElementById("level-complete-overlay");
@@ -2971,6 +2984,10 @@
       if (continueBtn) {
         continueBtn.addEventListener("click", () => this.advanceLevel());
       }
+      const retryBtn = document.getElementById("retry-btn");
+      if (retryBtn) {
+        retryBtn.addEventListener("click", () => this.resetLevel());
+      }
       const muteBtn = document.getElementById("mute-btn");
       if (muteBtn) {
         muteBtn.addEventListener("click", () => {
@@ -2985,6 +3002,8 @@
           this.beginGameplay();
         } else if (this.started && this.levelCompleted && e.code === "Enter") {
           this.advanceLevel();
+        } else if (this.started && this.levelFailed && e.code === "Enter") {
+          this.resetLevel();
         } else if (this.started && e.code === "KeyR") {
           this.resetLevel();
         }
@@ -2997,6 +3016,11 @@
 
     resetLevel() {
       this.levelCompleted = false;
+      this.levelFailed = false;
+      const winOverlay = document.getElementById("level-complete-overlay");
+      const loseOverlay = document.getElementById("game-over-overlay");
+      if (winOverlay) winOverlay.classList.add("is-hidden");
+      if (loseOverlay) loseOverlay.classList.add("is-hidden");
       for (const c of [this.capstan, this.leftCapstan]) {
         c.steps = 0;
         c.targetAngle = 0;
@@ -3031,7 +3055,11 @@
       this.currents.update(dt, this.level);
       this.platformManager.update(dt);
       this.barriers.update(dt);
-      if (this.started && !this.levelCompleted) {
+      if (this.started && !this.levelCompleted && !this.levelFailed) {
+        const timeLimit = this.level === 1 ? 90 : 75;
+        if (this.elapsed >= timeLimit) {
+          this.showLevelFailed();
+        }
         const wasGrounded = this.player.grounded;
         const prevVy = this.player.vy;
         const prevRightSteps = this.capstan.steps;
