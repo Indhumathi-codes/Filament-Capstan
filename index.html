@@ -94,6 +94,19 @@
         <button id="retry-btn" class="start-btn" type="button" style="background: linear-gradient(180deg, #ff7676 0%, #c93c3c 100%); border-color: #ffb8b8; color: #160a0a;">RETRY LEVEL</button>
       </div>
     </section>
+
+    <!-- Mobile Touch Controls (shown on touch / narrow screens) -->
+    <div id="touch-controls" class="touch-controls" aria-label="Touch Controls">
+      <div class="touch-group">
+        <button id="touch-left" class="touch-btn" type="button" aria-label="Move Left">◄</button>
+        <button id="touch-right" class="touch-btn" type="button" aria-label="Move Right">►</button>
+      </div>
+      <div class="touch-group">
+        <button id="touch-release" class="touch-btn touch-btn-sm" type="button" aria-label="Release Chain">Q</button>
+        <button id="touch-wind" class="touch-btn touch-btn-accent" type="button" aria-label="Wind Capstan">E</button>
+        <button id="touch-jump" class="touch-btn touch-btn-jump" type="button" aria-label="Jump">▲</button>
+      </div>
+    </div>
   </main>
 
   <script src="game.js"></script>

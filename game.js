@@ -2997,6 +2997,43 @@
           muteBtn.classList.toggle("is-muted", muted);
         });
       }
+
+      // Bind mobile touch controls seamlessly into InputManager
+      const bindHold = (id, keyCode) => {
+        const el = document.getElementById(id);
+        if (!el) return;
+        const down = (e) => {
+          e.preventDefault();
+          this.audio.unlock();
+          el.classList.add("is-pressed");
+          this.input.keys.add(keyCode);
+          if (keyCode === "Space") {
+            this.input.jumpPressed = true;
+            this.input.jumpHeld = true;
+          } else if (keyCode === "KeyE") {
+            this.input.interactPressed = true;
+          } else if (keyCode === "KeyQ") {
+            this.input.releasePressed = true;
+          }
+        };
+        const up = (e) => {
+          e.preventDefault();
+          el.classList.remove("is-pressed");
+          this.input.keys.delete(keyCode);
+          if (keyCode === "Space") {
+            this.input.jumpHeld = false;
+          }
+        };
+        el.addEventListener("pointerdown", down);
+        el.addEventListener("pointerup", up);
+        el.addEventListener("pointercancel", up);
+        el.addEventListener("pointerleave", up);
+      };
+      bindHold("touch-left", "ArrowLeft");
+      bindHold("touch-right", "ArrowRight");
+      bindHold("touch-jump", "Space");
+      bindHold("touch-wind", "KeyE");
+      bindHold("touch-release", "KeyQ");
       window.addEventListener("keydown", (e) => {
         if (!this.started && e.code === "Enter") {
           this.beginGameplay();

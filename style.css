@@ -288,3 +288,70 @@ kbd {
     font-size: 22px;
   }
 }
+
+/* Mobile / Touch Controls */
+.touch-controls {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 18px;
+  z-index: 15;
+  display: none;
+  justify-content: space-between;
+  align-items: center;
+  padding: 0 18px;
+  pointer-events: none;
+}
+
+.touch-group {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  pointer-events: auto;
+}
+
+.touch-btn {
+  width: 52px;
+  height: 52px;
+  border-radius: 50%;
+  border: 1.5px solid rgba(212, 164, 90, 0.55);
+  background: rgba(12, 15, 22, 0.72);
+  color: #fff1d0;
+  font-family: "Courier New", Courier, monospace;
+  font-size: 18px;
+  font-weight: bold;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.5);
+  transition: transform 0.08s ease, background 0.12s ease, box-shadow 0.12s ease;
+}
+
+.touch-btn-sm {
+  width: 44px;
+  height: 44px;
+  font-size: 14px;
+}
+
+.touch-btn-accent {
+  border-color: rgba(245, 166, 66, 0.85);
+  color: #f5a642;
+  box-shadow: 0 0 14px rgba(245, 166, 66, 0.25);
+}
+
+.touch-btn-jump {
+  border-color: rgba(92, 225, 230, 0.85);
+  color: #7ef2f6;
+  box-shadow: 0 0 14px rgba(92, 225, 230, 0.25);
+}
+
+.touch-btn:active,
+.touch-btn.is-pressed {
+  transform: scale(0.92);
+  background: rgba(245, 166, 66, 0.28);
+}
+
+@media (hover: none), (pointer: coarse), (max-width: 768px) {
+  .touch-controls {
+    display: flex;
+  }
+}
